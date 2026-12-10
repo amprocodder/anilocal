@@ -228,7 +228,7 @@ private fun AppRoot() {
                                 onBack = { navigator.back() },
                                 // Kept on the route so a restored stack reopens the episode that was playing.
                                 onEpisodeChanged = { navigator.update(entry.id, route.copy(episode = it, startMs = 0L)) },
-                                // Swiping the fullscreen video down drags it away to Home, shown beneath it.
+                                // Swiping the watch page's video down drags it away to Home, shown beneath it.
                                 onRevealHome = navigator::revealHome,
                                 onCancelReveal = navigator::cancelReveal,
                                 onGoHome = navigator::goHome,

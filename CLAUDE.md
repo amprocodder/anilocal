@@ -417,21 +417,27 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
   resized while its on-screen rect stays the same (exactly where a glide ends) shows a frame at its old
   scale. Phones snap — their toggle rotates the screen, and the system's rotation animation is the
   transition.
-  **Swipe down to go Home** (fullscreen only — not locked, no menu or episode panel open; `SwipeHome.kt`).
-  A drag that sets off more down than sideways anywhere on the player (a seek-bar drag consumes its own
-  and cancels it) pulls the video along under the finger: the grabbed point stays put while the box
-  scales toward `MIN_SCALE`, narrows to the 16:9 frame and rounds its corners — one `graphicsLayer`
-  transform of the video box, measured on the untransformed root (the SurfaceView follows scale + move;
-  its hole in the window follows the rounded clip, since Home around it is opaque). Meanwhile
+  **Swipe down: out of fullscreen, then Home** (`SwipeDown.kt`; not locked, no menu or episode panel
+  open, neither mode mid-glide). One step out per swipe. A drag that sets off more down than sideways (a
+  seek-bar drag consumes its own and cancels it) moves the video box by one `graphicsLayer` transform,
+  measured on the untransformed root and layered *outside* the glide's (the SurfaceView follows scale +
+  move). **In fullscreen** (anywhere on the player) it leaves fullscreen: the video gives under the
+  finger, easing toward a quarter of the height and shrinking a little; let go past 15% of the height or
+  with a downward fling (≥1000 dp/s) and fullscreen is left — on a tablet the drag eases back over the
+  same time and curve as the glide to the watch page runs, on a phone it snaps (the rotation is the
+  transition) — otherwise it springs back. **On the watch page** (starting on the video) it goes Home:
+  the grabbed point stays under the finger while the box scales toward `MIN_SCALE`, narrows to the 16:9
+  frame and rounds its corners (its hole in the window follows the rounded clip, since Home around it is
+  opaque), and the watch page fades out, gone by halfway. Meanwhile
   `Navigator.revealHome` has `NavDisplay` *seek* a transition to Home's root beneath it (Home scales up
   from 0.94, held on a `KeepUntilTransitionsFinished` exit so the player stays composed on top), the
-  player's black backdrop clears, and `AppRoot`'s bottom bar rises with the same progress. As the drag
-  takes hold, the controls and Skip pill step aside and the system bars come back, so Home is laid out
-  with its real insets before it shows. Let go past 20% of the height or with a downward fling
-  (≥1000 dp/s) and it falls off the bottom edge from the release speed (`Motion.PLAYER_SWIPE_OUT_MS`
-  from a standstill), then `Navigator.goHome()` pops the player, returns Home's stack to its root and
-  selects Home (the closed player is kept warm as on any close); otherwise it springs back and
-  `cancelReveal()` puts Home away and hides the bars again. Horizontal-inset padding is applied per
+  player's backdrop clears, and `AppRoot`'s bottom bar rises with the same progress. As either drag
+  takes hold, the controls and Skip pill step aside (the watch page already has the system bars, so
+  Home is laid out with its real insets). Let go past 20% of the height or with a downward fling and
+  it falls off the bottom edge from the release speed (`Motion.PLAYER_SWIPE_OUT_MS` from a standstill),
+  then `Navigator.goHome()` pops the player, returns Home's stack to its root and selects Home (the
+  closed player is kept warm as on any close); otherwise it springs back and `cancelReveal()` puts Home
+  away. Horizontal-inset padding is applied per
   non-player screen in `MainActivity` (not around `NavDisplay`) for the same reason: a screen showing
   beneath the player is already laid out as it will be once the player has gone.
   **The player draws its own video and captions — no media3-ui.** `VideoSurface` is a `SurfaceView` sized
@@ -594,7 +600,7 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
     another tab's root returns Home, then leaves the app), re-selecting the current tab pops to its root.
     `update(id, route)` changes an entry's route without rebuilding it (the player mirrors auto-advance's
     episode into its route so a restore reopens the right episode). `revealHome`/`cancelReveal`/`goHome`
-    back the player's swipe down to Home (see "Swipe down to go Home").
+    back the player's swipe down to Home (see "Swipe down: out of fullscreen, then Home").
   - `NavDisplay` + `AppNavigation` (activity-scoped ViewModel) — each entry gets its own `ViewModelStore` and
     `rememberSaveable` state, disposed only once it's off every stack and off screen; the stacks survive
     config changes and process death (saved as JSON). Predictive back seeks the pop animation

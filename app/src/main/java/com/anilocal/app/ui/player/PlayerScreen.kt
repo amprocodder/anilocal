@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -148,7 +149,7 @@ fun PlayerScreen(
     route: Route.Player,
     onBack: () -> Unit,
     onEpisodeChanged: (Int) -> Unit,
-    /** Swiping the fullscreen video down: shows Home beneath the player, revealed as far as `progress` reads (0–1). */
+    /** Swiping the watch page's video down: shows Home beneath the player, revealed as far as `progress` reads (0–1). */
     onRevealHome: (progress: () -> Float) -> Unit,
     /** The swipe let go without leaving: Home is covered again. */
     onCancelReveal: () -> Unit,
@@ -216,44 +217,52 @@ fun PlayerScreen(
     // Read inside the pointerInput(Unit) block so a lock/unlock doesn't restart the tap detector.
     val isLocked by rememberUpdatedState(locked)
 
-    // Swipe down to go Home (fullscreen only; see SwipeHomeState). As the drag takes hold, the
-    // controls step aside and the system bars come back, so Home is laid out for the bars it will have
-    // before it shows; let go short and both are as they were, once the player has sprung back.
-    val swipe = remember { SwipeHomeState() }
+    // Lock mode swallows back (shows the unlock chip instead); the episode panel closes on back;
+    // fullscreen backs out to the watch page, and only the watch page leaves the player.
+    val exitFullscreen = { fullscreen = false; interactionTick++ }
+
+    // Swipe down, one step out at a time (see SwipeDownState): fullscreen to the watch page, then
+    // the watch page's video away to Home. As a drag takes hold the controls step aside; let go short
+    // and they're as they were once the video has sprung back. Out of fullscreen they stay hidden,
+    // leaving the watch page's video clear. The watch page already has the system bars, so Home
+    // beneath it is laid out with the insets it will have.
+    val swipe = remember { SwipeDownState() }
     var controlsBeforeSwipe by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val revealHome by rememberUpdatedState(onRevealHome)
     val cancelReveal by rememberUpdatedState(onCancelReveal)
     val goHome by rememberUpdatedState(onGoHome)
-    val swipeEvents = remember(swipe, activity, view, haptics) {
-        object : SwipeHomeEvents {
-            override fun onStart() {
+    val tabletNow by rememberUpdatedState(isTablet)
+    val swipeEvents = remember(swipe, haptics) {
+        object : SwipeDownEvents {
+            // A tablet glides the video to the watch page; a phone rotates.
+            override val exitGlides: Boolean get() = tabletNow
+
+            override fun onStart(kind: SwipeKind) {
                 controlsBeforeSwipe = controlsVisible
                 controlsVisible = false
-                revealHome { swipe.progress }
-                WindowCompat.getInsetsController(activity.window, view).show(WindowInsetsCompat.Type.systemBars())
+                if (kind == SwipeKind.Home) revealHome { swipe.progress }
             }
 
             override fun onArmed() = haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
 
             override fun onReturned() {
-                cancelReveal()
-                if (fullscreen) WindowCompat.getInsetsController(activity.window, view).hide(WindowInsetsCompat.Type.systemBars())
+                if (swipe.kind == SwipeKind.Home) cancelReveal()
                 if (controlsBeforeSwipe) {
                     controlsVisible = true
                     interactionTick++
                 }
             }
 
+            override fun onExitFullscreen() {
+                exitFullscreen()
+            }
+
             override fun onGone() = goHome()
         }
     }
     // Leaving composition mid-swipe (the activity going away) mustn't leave Home showing beneath.
-    DisposableEffect(swipe) { onDispose { if (swipe.engaged) cancelReveal() } }
-
-    // Lock mode swallows back (shows the unlock chip instead); the episode panel closes on back;
-    // fullscreen backs out to the watch page, and only the watch page leaves the player.
-    val exitFullscreen = { fullscreen = false; interactionTick++ }
+    DisposableEffect(swipe) { onDispose { if (swipe.engaged && swipe.kind == SwipeKind.Home) cancelReveal() } }
     BackHandler(enabled = active) {
         when {
             swipe.engaged -> Unit   // being swiped away to Home: the swipe decides
@@ -278,9 +287,12 @@ fun PlayerScreen(
         else modeProgress.snapTo(target)
         layoutFullscreen = fullscreen
     }
-    // The watch page stays composed while it fades out under the growing video.
+    // The watch page stays composed while it fades out under the growing video. Swiped away to
+    // Home, it fades out too, gone by halfway, so only the video is left over Home.
     val watchShown by remember { derivedStateOf { !fullscreen || modeProgress.value < 1f } }
-    val watchFade = Modifier.graphicsLayer { alpha = 1f - modeProgress.value }
+    val watchFade = Modifier.graphicsLayer {
+        alpha = (1f - modeProgress.value) * (1f - swipe.progress * 2f).coerceAtLeast(0f)
+    }
 
     // Fullscreen = landscape + hidden system bars; the watch page = portrait with the bars back.
     // Fullscreen-only chrome (lock, the in-player episode panel) is dropped on the way out.
@@ -430,16 +442,21 @@ fun PlayerScreen(
             .focusTarget()
             .onSizeChanged { swipe.playerSize = it.toSize() }
             // Over the whole player, so the drag is measured in untransformed px; the tap layer,
-            // buttons and seek bar below still get their touches (a seek-bar drag cancels it).
-            .swipeHome(
+            // buttons and seek bar below still get their touches (a seek-bar drag cancels it). Only
+            // with either mode at rest — not mid-glide.
+            .swipeDown(
                 swipe,
-                enabled = {
-                    isActive && fullscreen && layoutFullscreen && modeProgress.value >= 1f && !locked &&
-                        !ccMenuOpen && !speedMenuOpen && !episodesOpen
+                offered = {
+                    when {
+                        !isActive || locked || ccMenuOpen || speedMenuOpen || episodesOpen -> null
+                        fullscreen && layoutFullscreen && modeProgress.value >= 1f -> SwipeKind.ExitFullscreen
+                        !fullscreen && !layoutFullscreen && modeProgress.value <= 0f -> SwipeKind.Home
+                        else -> null
+                    }
                 },
                 events = swipeEvents,
             )
-            // Behind the video; swiped down, it clears to show Home rising beneath.
+            // Behind the video; swiped away to Home, it clears to show Home rising beneath.
             .drawBehind { drawRect(lerp(watchBackground, Color.Black, modeProgress.value), alpha = 1f - swipe.progress) }
             .then(
                 if (layoutFullscreen) Modifier
@@ -452,10 +469,16 @@ fun PlayerScreen(
     val videoHeight = videoWidth * 9f / 16f
     val videoTop = statusTop + if (isTablet) TABLET_TOP_GAP else 0.dp
     val videoStart = if (isTablet) TABLET_MARGIN else 0.dp
+    val videoBox = with(density) {
+        Rect(videoStart.toPx(), videoTop.toPx(), (videoStart + videoWidth).toPx(), (videoTop + videoHeight).toPx())
+    }
+    // Where the swipe finds the video, in the player's own px: the watch page pads its content by the side insets.
+    val videoBounds =
+        if (layoutFullscreen) Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+        else videoBox.translate(sideInsets.getLeft(density, layoutDirection).toFloat(), 0f)
+    SideEffect { swipe.videoBounds = videoBounds }
     val glide = VideoGlide(
-        box = with(density) {
-            Rect(videoStart.toPx(), videoTop.toPx(), (videoStart + videoWidth).toPx(), (videoTop + videoHeight).toPx())
-        },
+        box = videoBox,
         // The whole screen in this box's pixels: the watch page pads the box by the side insets.
         screen = if (layoutFullscreen) Rect(0f, 0f, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         else Rect(
@@ -474,8 +497,10 @@ fun PlayerScreen(
         else Modifier.padding(start = videoStart, top = videoTop).size(videoWidth, videoHeight))
             // Above the watch page, which the video overlaps only while it glides.
             .zIndex(1f)
-            // Swiped (only ever in fullscreen, where the glide is at rest) the swipe places it instead.
-            .graphicsLayer { if (swipe.engaged) swipe.applyTo(this) else glide.apply(this, modeProgress.value) }
+            // Swiped down, it's moved from where the glide has it: at rest, but for a swipe out of
+            // fullscreen on a tablet, which eases back over the glide to the watch page.
+            .graphicsLayer { swipe.applyTo(this) }
+            .graphicsLayer { glide.apply(this, modeProgress.value) }
             .background(Color.Black)
     ) {
         // The video surface (+ captions over the video frame). Same position in every mode, so the
@@ -493,8 +518,8 @@ fun PlayerScreen(
         // Tap layer — sits UNDER the control overlay; the overlay's buttons/seek bar consume their
         // own touches, so a tap anywhere else (including the scrims) lands here. A single tap
         // toggles the controls; a double-tap on the left/right third seeks 10s back/forward (the
-        // middle third ignores it). The only other gesture is the fullscreen swipe down to Home
-        // (on the player's root, above); everything else is a button.
+        // middle third ignores it). The only other gesture is the swipe down — out of fullscreen,
+        // then from the watch page to Home (on the player's root, above); everything else is a button.
         Box(
             Modifier
                 .fillMaxSize()
