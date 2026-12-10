@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,6 +41,7 @@ import com.anilocal.app.domain.repo.CatalogRepository
 import com.anilocal.app.domain.repo.DownloadRepository
 import com.anilocal.app.domain.repo.LibraryRepository
 import com.anilocal.app.domain.repo.MalRepository
+import com.anilocal.app.domain.repo.SettingsRepository
 import com.anilocal.app.ui.common.PosterCard
 import com.anilocal.app.ui.common.SearchField
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,8 +57,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 import com.anilocal.app.ui.common.loadOrNull
 import com.anilocal.app.ui.kit.FilterChip
+import com.anilocal.app.ui.kit.PullToRefreshBox
 import com.anilocal.app.ui.kit.Text
 import com.anilocal.app.ui.theme.AppTheme
 
@@ -66,6 +75,7 @@ class LibraryViewModel(
     downloads: DownloadRepository,
     private val mal: MalRepository,
     private val catalog: CatalogRepository,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
 
     /** null = "My List" (local additions + ALL MAL entries, uncategorised); else a MAL status. */
@@ -105,6 +115,38 @@ class LibraryViewModel(
 
     fun setQuery(q: String) { query.value = q }
 
+    private val _refreshing = MutableStateFlow(false)
+    /** A pull-to-refresh sync is under way. */
+    val refreshing: StateFlow<Boolean> = _refreshing
+
+    private val _messages = Channel<String>(Channel.BUFFERED)
+    /** One-shot notes from a refresh that couldn't sync, shown as a Toast. */
+    val messages: Flow<String> = _messages.receiveAsFlow()
+
+    /**
+     * Pull to refresh: syncs the MAL list now, unthrottled, as Settings' "Sync now" does. The local
+     * library is read live from the database, so the MAL mirror is the only thing to refresh. Without
+     * a username there's nothing to sync: it says where to add one instead of spinning.
+     */
+    fun refresh() {
+        if (_refreshing.value) return
+        viewModelScope.launch {
+            if (settings.malUsername.first().isBlank()) {
+                _messages.trySend("Add your MyAnimeList username in Settings to sync your list")
+                return@launch
+            }
+            _refreshing.value = true
+            val started = TimeSource.Monotonic.markNow()
+            try {
+                mal.sync().onFailure { _messages.trySend("MAL sync failed: ${it.message}") }
+                // A sync quicker than this would only flash the spinner.
+                delay(MIN_REFRESH - started.elapsedNow())
+            } finally {
+                _refreshing.value = false
+            }
+        }
+    }
+
     /** Resolve a MAL-only row without making a transient AniList outage require another tap. */
     suspend fun anilistIdForMal(malId: Int): String? {
         repeat(MAL_RESOLVE_ATTEMPTS) { attempt ->
@@ -122,86 +164,95 @@ class LibraryViewModel(
     private companion object {
         const val MAL_RESOLVE_ATTEMPTS = 3
         const val MAL_RESOLVE_DELAY_MS = 500L
+        val MIN_REFRESH = 600.milliseconds
     }
 
 }
 
 @Composable
-fun LibraryScreen(onOpen: (String) -> Unit, vm: LibraryViewModel = appViewModel { LibraryViewModel(it.library, it.downloads, it.mal, it.catalog) }) {
+fun LibraryScreen(
+    onOpen: (String) -> Unit,
+    vm: LibraryViewModel = appViewModel { LibraryViewModel(it.library, it.downloads, it.mal, it.catalog, it.settings) },
+) {
     val context = LocalContext.current
+    LaunchedEffect(vm) { vm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } }
     val scope = rememberCoroutineScope()
     val filter by vm.filter.collectAsStateWithLifecycle()
     val query by vm.query.collectAsStateWithLifecycle()
     val gridItems by vm.items.collectAsStateWithLifecycle()
     val hasEntries by vm.hasEntries.collectAsStateWithLifecycle()
     val downloadedIds by vm.downloadedIds.collectAsStateWithLifecycle()
+    val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     var openJob by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Job?>(null) }
 
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().padding(top = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        ScreenHeader("My List")
-        SearchField(
-            value = query,
-            onValueChange = vm::setQuery,
-            placeholder = "Search your list…",
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
-            item {
-                FilterChip(
-                    selected = filter == null,
-                    onClick = { vm.setFilter(null) },
-                    label = { Text("My List") },
-                )
-            }
-            items(MalStatus.entries, key = { it.name }) { s ->
-                FilterChip(
-                    selected = filter == s,
-                    onClick = { vm.setFilter(s) },
-                    label = { Text(s.label) },
-                )
-            }
-        }
-
-        Box(Modifier.weight(1f).fillMaxSize()) {
-            when {
-                // Only when the query filtered out a non-empty list — a genuinely empty
-                // list/category falls through to its actionable onboarding hint instead.
-                gridItems.isEmpty() && query.isNotBlank() && hasEntries ->
-                    Empty(AppIcons.Outlined.SearchOff, "No matches", "Nothing in your list matches “${query.trim()}”.")
-
-                gridItems.isEmpty() && filter == null ->
-                    Empty(
-                        AppIcons.Outlined.BookmarkBorder,
-                        "Your list is empty",
-                        "Save titles from their detail page, or sync your MyAnimeList list in Settings.",
+    // Pull down anywhere on the page — the grid at its top, the header, an empty state — to sync.
+    PullToRefreshBox(refreshing, vm::refresh, Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(
+            Modifier.fillMaxSize().padding(top = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ScreenHeader("My List")
+            SearchField(
+                value = query,
+                onValueChange = vm::setQuery,
+                placeholder = "Search your list…",
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
+                item {
+                    FilterChip(
+                        selected = filter == null,
+                        onClick = { vm.setFilter(null) },
+                        label = { Text("My List") },
                     )
+                }
+                items(MalStatus.entries, key = { it.name }) { s ->
+                    FilterChip(
+                        selected = filter == s,
+                        onClick = { vm.setFilter(s) },
+                        label = { Text(s.label) },
+                    )
+                }
+            }
 
-                gridItems.isEmpty() ->
-                    Empty(AppIcons.Outlined.Inbox, "Nothing here yet", "Sync your list from Settings → MyAnimeList Sync.")
+            Box(Modifier.weight(1f).fillMaxSize()) {
+                when {
+                    // Only when the query filtered out a non-empty list — a genuinely empty
+                    // list/category falls through to its actionable onboarding hint instead.
+                    gridItems.isEmpty() && query.isNotBlank() && hasEntries ->
+                        Empty(AppIcons.Outlined.SearchOff, "No matches", "Nothing in your list matches “${query.trim()}”.")
 
-                else -> Grid {
-                    items(gridItems, key = { it.id }, contentType = { "poster" }) { summary ->
-                        PosterCard(
-                            summary,
-                            onClick = {
-                                openJob?.cancel()
-                                val malId = summary.idMal
-                                if (summary.id.startsWith("mal-") && malId != null) {
-                                    // MAL-only entry: resolve its AniList id before opening detail.
-                                    openJob = scope.launch {
-                                        val id = loadOrNull { vm.anilistIdForMal(malId) }
-                                        if (id != null) onOpen(id)
-                                        else Toast.makeText(context, "\"${summary.title}\" not found on AniList", Toast.LENGTH_SHORT).show()
-                                    }
-                                } else {
-                                    onOpen(summary.id)
-                                }
-                            },
-                            downloaded = summary.id in downloadedIds,
+                    gridItems.isEmpty() && filter == null ->
+                        Empty(
+                            AppIcons.Outlined.BookmarkBorder,
+                            "Your list is empty",
+                            "Save titles from their detail page, or sync your MyAnimeList list in Settings.",
                         )
+
+                    gridItems.isEmpty() ->
+                        Empty(AppIcons.Outlined.Inbox, "Nothing here yet", "Sync your list from Settings → MyAnimeList Sync.")
+
+                    else -> Grid {
+                        items(gridItems, key = { it.id }, contentType = { "poster" }) { summary ->
+                            PosterCard(
+                                summary,
+                                onClick = {
+                                    openJob?.cancel()
+                                    val malId = summary.idMal
+                                    if (summary.id.startsWith("mal-") && malId != null) {
+                                        // MAL-only entry: resolve its AniList id before opening detail.
+                                        openJob = scope.launch {
+                                            val id = loadOrNull { vm.anilistIdForMal(malId) }
+                                            if (id != null) onOpen(id)
+                                            else Toast.makeText(context, "\"${summary.title}\" not found on AniList", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } else {
+                                        onOpen(summary.id)
+                                    }
+                                },
+                                downloaded = summary.id in downloadedIds,
+                            )
+                        }
                     }
                 }
             }
