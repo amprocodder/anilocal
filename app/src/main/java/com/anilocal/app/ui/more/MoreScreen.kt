@@ -49,6 +49,7 @@ import com.anilocal.app.domain.model.SubtitleStyle
 import com.anilocal.app.domain.model.TrackLanguages
 import com.anilocal.app.domain.source.Sources
 import com.anilocal.app.ui.common.ScreenHeader
+import com.anilocal.app.ui.common.revealOnOpen
 import com.anilocal.app.ui.icons.AppIcons
 import com.anilocal.app.ui.kit.Button
 import com.anilocal.app.ui.kit.CircularProgressIndicator
@@ -266,55 +267,58 @@ fun MoreScreen(
             val malSyncEnabled by vm.malSyncEnabled.collectAsStateWithLifecycle()
             val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
             val syncing by vm.syncing.collectAsStateWithLifecycle()
-            SettingsGroup("MyAnimeList sync") {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable(role = Role.Button) { malExpanded = !malExpanded }
-                        .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Mirror your public MAL list", style = AppTheme.type.bodyLarge)
-                        Text(
-                            if (malUsername.isBlank()) "Into My List — no account or API key" else "As $malUsername",
-                            style = AppTheme.type.bodySmall,
-                            color = AppTheme.colors.onSurfaceVariant,
+            // Expanding it at the bottom of the list scrolls it up into view.
+            Box(Modifier.revealOnOpen(malExpanded)) {
+                SettingsGroup("MyAnimeList sync") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Button) { malExpanded = !malExpanded }
+                            .padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Mirror your public MAL list", style = AppTheme.type.bodyLarge)
+                            Text(
+                                if (malUsername.isBlank()) "Into My List — no account or API key" else "As $malUsername",
+                                style = AppTheme.type.bodySmall,
+                                color = AppTheme.colors.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            if (malExpanded) AppIcons.Filled.ExpandLess else AppIcons.Filled.ExpandMore,
+                            if (malExpanded) "Collapse" else "Expand",
+                            tint = AppTheme.colors.onSurfaceVariant,
                         )
                     }
-                    Icon(
-                        if (malExpanded) AppIcons.Filled.ExpandLess else AppIcons.Filled.ExpandMore,
-                        if (malExpanded) "Collapse" else "Expand",
-                        tint = AppTheme.colors.onSurfaceVariant,
-                    )
-                }
-                if (malExpanded) {
-                    var usernameField by rememberSaveable(malUsername) { mutableStateOf(malUsername) }
-                    RowDivider()
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TextInput(
-                            value = usernameField,
-                            onValueChange = { usernameField = it },
-                            label = "MAL username",
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { vm.setMalUsername(usernameField.trim()) }) { Text("Save") }
-                            TonalButton(enabled = !syncing, onClick = { vm.syncMalNow(usernameField.trim()) }) {
-                                Text("Sync now")
+                    if (malExpanded) {
+                        var usernameField by rememberSaveable(malUsername) { mutableStateOf(malUsername) }
+                        RowDivider()
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            TextInput(
+                                value = usernameField,
+                                onValueChange = { usernameField = it },
+                                label = "MAL username",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { vm.setMalUsername(usernameField.trim()) }) { Text("Save") }
+                                TonalButton(enabled = !syncing, onClick = { vm.syncMalNow(usernameField.trim()) }) {
+                                    Text("Sync now")
+                                }
                             }
+                            syncStatus?.let {
+                                Text(it, style = AppTheme.type.bodySmall, color = AppTheme.colors.onSurfaceVariant)
+                            }
+                            Text(
+                                "Enter your MAL username to mirror your PUBLIC list (read-only) — no API key " +
+                                    "needed. Make sure your list privacy is Public on MAL, then filter it on the My List tab.",
+                                style = AppTheme.type.bodySmall,
+                                color = AppTheme.colors.onSurfaceVariant,
+                            )
                         }
-                        syncStatus?.let {
-                            Text(it, style = AppTheme.type.bodySmall, color = AppTheme.colors.onSurfaceVariant)
-                        }
-                        Text(
-                            "Enter your MAL username to mirror your PUBLIC list (read-only) — no API key " +
-                                "needed. Make sure your list privacy is Public on MAL, then filter it on the My List tab.",
-                            style = AppTheme.type.bodySmall,
-                            color = AppTheme.colors.onSurfaceVariant,
-                        )
+                        SwitchRow("Active sync (on app open)", null, malSyncEnabled, vm::setMalSyncEnabled, divider = true)
                     }
-                    SwitchRow("Active sync (on app open)", null, malSyncEnabled, vm::setMalSyncEnabled, divider = true)
                 }
             }
         }
