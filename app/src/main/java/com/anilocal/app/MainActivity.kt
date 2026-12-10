@@ -33,6 +33,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -89,7 +90,13 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AppRoot() {
     val appVm: AppViewModel = appViewModel { AppViewModel(it.mal, it.progress) }
-    LaunchedEffect(Unit) { appVm.onAppOpen() }   // throttled MAL sync on app open
+    // MAL sync on every app open: each time the app comes to the foreground, not just when the
+    // activity is created — since Android 12, Back and Home leave it alive, so reopening the app
+    // rarely creates it again.
+    LifecycleStartEffect(appVm) {
+        appVm.onAppOpen()
+        onStopOrDispose { }
+    }
     val resumeItem by appVm.resumeBar.collectAsStateWithLifecycle()
     val nav: AppNavigation = appViewModel { AppNavigation(createSavedStateHandle()) }
     val navigator = nav.navigator

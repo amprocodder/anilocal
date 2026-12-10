@@ -110,8 +110,10 @@ class MalRepositoryImpl internal constructor(
     )
 
     private companion object {
-        const val THROTTLE_MS = 30 * 60 * 1000L          // re-sync at most every 30 min on open
-        const val FAIL_THROTTLE_MS = 10 * 60 * 1000L
+        // Every app open syncs; these only keep a quick switch away and back from pulling the list
+        // again, and a failed attempt from being retried on every such switch.
+        const val THROTTLE_MS = 60 * 1000L
+        const val FAIL_THROTTLE_MS = 60 * 1000L
         const val MAX_PAGES = 50                          // ~300 entries/page
         val RESIZED_IMAGE = Regex("/r/\\d+x\\d+/")
 
