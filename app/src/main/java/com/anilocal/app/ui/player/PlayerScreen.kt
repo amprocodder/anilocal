@@ -65,6 +65,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -335,6 +339,17 @@ fun PlayerScreen(
     // switching) pass. Pausing brings the controls up to show where it stopped; any press restarts
     // their auto-hide. Deliberate keypresses still work in lock mode, which guards against touches —
     // except Enter, as lock mode hides the Skip pill.
+    //
+    // The first key after a touch takes the window out of touch mode, and if nothing in it holds
+    // focus then, Android spends a navigation key (Enter, Space, the arrows) on focusing the first
+    // button instead of delivering it — so the Skip pill took a second Enter. The player therefore
+    // holds focus itself (a focus target, which may hold it in touch mode too): with the window's
+    // focus already placed, the first press comes through. It takes focus back whenever focus leaves
+    // the player altogether (a button focused with Tab loses it at the next touch), but not once
+    // it's closing, so the screen beneath keeps its own.
+    val playerFocus = remember { FocusRequester() }
+    var playerHasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(active, playerHasFocus) { if (active && !playerHasFocus) playerFocus.requestFocus() }
     DisposableEffect(activity) {
         val host = activity as? MainActivity ?: return@DisposableEffect onDispose {}
         var enterTaken = false
@@ -410,6 +425,9 @@ fun PlayerScreen(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
+            .focusRequester(playerFocus)
+            .onFocusChanged { playerHasFocus = it.hasFocus }
+            .focusTarget()
             .onSizeChanged { swipe.playerSize = it.toSize() }
             // Over the whole player, so the drag is measured in untransformed px; the tap layer,
             // buttons and seek bar below still get their touches (a seek-bar drag cancels it).
