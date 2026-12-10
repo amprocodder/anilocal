@@ -1,7 +1,6 @@
 package com.anilocal.app.ui.more
 
 import android.widget.Toast
-import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,21 +35,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.text.Cue
-import androidx.media3.common.util.UnstableApi
 import com.anilocal.app.appViewModel
 import com.anilocal.app.domain.model.DownloadQuality
+import com.anilocal.app.domain.model.SubtitleEdge
+import com.anilocal.app.domain.model.SubtitleStyle
 import com.anilocal.app.domain.model.TrackLanguages
 import com.anilocal.app.domain.source.Sources
 import com.anilocal.app.ui.common.ScreenHeader
@@ -64,16 +59,12 @@ import com.anilocal.app.ui.kit.HorizontalDivider
 import com.anilocal.app.ui.kit.Icon
 import com.anilocal.app.ui.kit.IconButton
 import com.anilocal.app.ui.kit.RadioButton
-import com.anilocal.app.ui.kit.Slider
 import com.anilocal.app.ui.kit.Surface
 import com.anilocal.app.ui.kit.Switch
 import com.anilocal.app.ui.kit.Text
 import com.anilocal.app.ui.kit.TextButton
 import com.anilocal.app.ui.kit.TextInput
 import com.anilocal.app.ui.kit.TonalButton
-import com.anilocal.app.ui.player.CAPTION_TEXT_SIZE_FRACTION
-import com.anilocal.app.ui.player.CaptionStyle
-import com.anilocal.app.ui.player.Captions
 import com.anilocal.app.ui.theme.AppTheme
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -83,6 +74,7 @@ import kotlin.math.roundToInt
 fun MoreScreen(
     onBrowseExtensions: () -> Unit,
     onConfigureSource: (String) -> Unit,
+    onSubtitleStyle: () -> Unit,
     vm: MoreViewModel = appViewModel { MoreViewModel(it.settings, it.mal, it.sources, it.extensions) },
 ) {
     val context = LocalContext.current
@@ -251,32 +243,20 @@ fun MoreScreen(
         }
 
         item(key = "subtitles", contentType = "settings") {
-            val subtitleScale by vm.subtitleScale.collectAsStateWithLifecycle()
-            val subtitleBackground by vm.subtitleBackground.collectAsStateWithLifecycle()
-            var sliderScale by remember(subtitleScale) { mutableStateOf(subtitleScale) }
+            val subtitleStyle by vm.subtitleStyle.collectAsStateWithLifecycle()
             SettingsGroup("Subtitles") {
-                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)) {
-                    // Live preview — reflects the in-progress slider value and the background toggle so
-                    // the effect is visible before leaving the screen, drawn by the player's renderer.
-                    SubtitlePreview(scale = sliderScale, background = subtitleBackground)
-                    Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Text size", style = AppTheme.type.bodyLarge, modifier = Modifier.weight(1f))
-                        Text(
-                            "${(sliderScale * 100).roundToInt()}%",
-                            style = AppTheme.type.bodyLarge.merge(TabularNumbers),
-                            color = AppTheme.colors.onSurfaceVariant,
-                        )
-                    }
-                    Slider(
-                        value = sliderScale,
-                        onValueChange = { sliderScale = it },
-                        onValueChangeFinished = { vm.setSubtitleScale(sliderScale) },
-                        valueRange = 0.6f..2.0f,
-                        // 0.6→2.0 in 0.05 (5%) increments: 28 intervals ⇒ 27 inner steps.
-                        steps = 27,
-                    )
+                // Live preview, drawn by the player's renderer; it and the row below open the editor.
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable(role = Role.Button, onClick = onSubtitleStyle)
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SubtitlePreview(subtitleStyle, Modifier.widthIn(max = 600.dp).fillMaxWidth().aspectRatio(16f / 9f))
                 }
-                SwitchRow("Subtitle background", null, subtitleBackground, vm::setSubtitleBackground, divider = true)
+                RowDivider()
+                NavRow("Style & position", subtitleStyle.summary(), onSubtitleStyle)
             }
         }
 
@@ -342,9 +322,9 @@ fun MoreScreen(
 }
 
 /** Settings read best at a column width; on tablets, full-bleed 2900px rows are hard to scan. */
-private val ContentWidth = Modifier.widthIn(max = 840.dp).fillMaxWidth()
+internal val ContentWidth = Modifier.widthIn(max = 840.dp).fillMaxWidth()
 
-private val TabularNumbers = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+internal val TabularNumbers = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
 
 /** A group's small uppercase label, with an optional muted line under it. */
 @Composable
@@ -365,7 +345,7 @@ private fun GroupLabel(title: String, subtitle: String? = null) {
 
 /** A labelled group: [GroupLabel] over a rounded card whose rows are separated by hairlines. */
 @Composable
-private fun SettingsGroup(
+internal fun SettingsGroup(
     title: String,
     subtitle: String? = null,
     content: @Composable ColumnScope.() -> Unit,
@@ -380,13 +360,13 @@ private fun SettingsGroup(
 
 /** The hairline between rows of a group, inset from the start like the rows' text. */
 @Composable
-private fun RowDivider() {
+internal fun RowDivider() {
     HorizontalDivider(Modifier.padding(start = 16.dp))
 }
 
 /** A title + optional detail row with a trailing [Switch]; the whole row toggles. */
 @Composable
-private fun SwitchRow(
+internal fun SwitchRow(
     title: String,
     detail: String?,
     checked: Boolean,
@@ -412,6 +392,30 @@ private fun SwitchRow(
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
+
+/** A title over a muted detail, opening another screen. */
+@Composable
+private fun NavRow(title: String, detail: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .defaultMinSize(minHeight = 56.dp)
+            .padding(start = 16.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+            Text(title, style = AppTheme.type.bodyLarge)
+            Text(detail, style = AppTheme.type.bodySmall, color = AppTheme.colors.onSurfaceVariant)
+        }
+        Icon(AppIcons.Filled.ChevronRight, null, tint = AppTheme.colors.onSurfaceVariant)
+    }
+}
+
+/** One line describing a subtitle style: "100% · Default · White · Outline". */
+private fun SubtitleStyle.summary(): String =
+    "${(scale * 100).roundToInt()}% · ${font.label}${if (bold) " bold" else ""} · " +
+        "${subtitleColorName(textColor)} · ${if (edge == SubtitleEdge.NONE) "No edge" else edge.label}"
 
 /** Subtitle-language choices as (setting value, label). */
 private val SubtitleLanguageOptions: List<Pair<String, String>> =
@@ -497,43 +501,6 @@ private fun SourceRow(
             IconButton(onClick = onConfigure) {
                 Icon(AppIcons.Filled.Settings, contentDescription = "Source settings", tint = AppTheme.colors.onSurfaceVariant)
             }
-        }
-    }
-}
-
-/**
- * A scaled-down video frame that previews a sample caption at the SAME PHYSICAL SIZE it will render
- * on the player. The player sizes captions as [CAPTION_TEXT_SIZE_FRACTION] × [scale] of the video
- * frame's height, which in fullscreen is about the screen's height. This thumbnail is far shorter,
- * so sizing the caption as a fraction of THIS frame would be proportionally right but physically tiny;
- * instead the caption's absolute pixel size is computed from the real screen height and pinned, so the
- * preview text is the size the user will see during playback. It's drawn by the same [Captions]
- * renderer the player uses, so the styling (white text, black outline, optional box) is identical.
- */
-@OptIn(UnstableApi::class)
-@Composable
-private fun SubtitlePreview(scale: Float, background: Boolean) {
-    val density = LocalDensity.current
-    val screenHeightPx = with(density) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
-    val captionPx = CAPTION_TEXT_SIZE_FRACTION * scale * screenHeightPx
-    val sample = remember { listOf(Cue.Builder().setText("Sample subtitle text").build()) }
-    // Centered, capped-width 16:9 frame standing in for the player surface. Capped so it stays a
-    // thumbnail on wide/landscape screens, but wide enough that a player-sized caption has room
-    // instead of wrapping unrealistically in a narrow box.
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Box(
-            Modifier
-                .widthIn(max = 600.dp)
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(8.dp))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color(0xFF455A64), Color(0xFF1C242A), Color(0xFF000000)),
-                    )
-                ),
-        ) {
-            Captions(sample, CaptionStyle(background = background, textSizePx = captionPx), Modifier.fillMaxSize())
         }
     }
 }

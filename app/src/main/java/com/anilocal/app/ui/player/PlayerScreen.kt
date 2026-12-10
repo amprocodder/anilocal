@@ -188,8 +188,7 @@ fun PlayerScreen(
     val hasNext by vm.hasNext.collectAsStateWithLifecycle()
     val textTracks by vm.textTracks.collectAsStateWithLifecycle()
     val textDisabled by vm.textDisabled.collectAsStateWithLifecycle()
-    val subtitleScale by vm.subtitleScale.collectAsStateWithLifecycle()
-    val subtitleBackground by vm.subtitleBackground.collectAsStateWithLifecycle()
+    val subtitleStyle by vm.subtitleStyle.collectAsStateWithLifecycle()
     val speed by vm.speed.collectAsStateWithLifecycle()
     val info by vm.info.collectAsStateWithLifecycle()
 
@@ -508,7 +507,7 @@ fun PlayerScreen(
         VideoSurface(
             player = currentPlayer,
             scale = VideoScale.entries[resizeIndex],
-            captions = CaptionStyle(scale = subtitleScale, background = subtitleBackground),
+            captions = subtitleStyle,
             // On the watch page the video is laid out at its fullscreen size and scaled down into
             // the box, so toggling fullscreen never resizes its SurfaceView: a resize that leaves
             // its on-screen rect unchanged (the glide ends exactly there) shows one stale frame.

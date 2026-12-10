@@ -25,6 +25,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
+import com.anilocal.app.domain.model.SubtitleStyle
 import kotlin.math.abs
 
 /** How the video fills its box when their shapes differ — what the player's resize button cycles. */
@@ -42,7 +43,7 @@ enum class VideoScale(val label: String) { Fit("Fit"), Zoom("Zoom"), Stretch("St
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun VideoSurface(player: Player, scale: VideoScale, captions: CaptionStyle, modifier: Modifier = Modifier) {
+fun VideoSurface(player: Player, scale: VideoScale, captions: SubtitleStyle, modifier: Modifier = Modifier) {
     var aspect by remember { mutableFloatStateOf(0f) }
     var shutter by remember { mutableStateOf(true) }
     var cues by remember { mutableStateOf<List<Cue>>(emptyList()) }

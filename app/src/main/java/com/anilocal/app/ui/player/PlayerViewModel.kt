@@ -43,6 +43,7 @@ import com.anilocal.app.domain.model.Episode
 import com.anilocal.app.domain.model.OfflineEpisode
 import com.anilocal.app.domain.model.SkipMarker
 import com.anilocal.app.domain.model.Subtitle
+import com.anilocal.app.domain.model.SubtitleStyle
 import com.anilocal.app.domain.model.TrackLanguages
 import com.anilocal.app.domain.model.VideoStream
 import com.anilocal.app.domain.model.withFallback
@@ -196,10 +197,8 @@ class PlayerViewModel(
     // Index-aligned with [_textTracks]: the real (TrackGroup, trackIndex) each UI row selects.
     private var textGroups: List<Pair<TrackGroup, Int>> = emptyList()
 
-    val subtitleScale: StateFlow<Float> =
-        settings.subtitleScale.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 1f)
-    val subtitleBackground: StateFlow<Boolean> =
-        settings.subtitleBackground.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+    val subtitleStyle: StateFlow<SubtitleStyle> =
+        settings.subtitleStyle.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubtitleStyle())
 
     // Title metadata, memoized: animeId is fixed for the VM's whole life, so AniList detail need run
     // at most once — auto-advance and hasEpisode() reuse it instead of re-fetching per episode.

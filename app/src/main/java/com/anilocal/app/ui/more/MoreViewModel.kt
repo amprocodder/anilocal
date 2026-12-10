@@ -6,6 +6,7 @@ import kotlinx.coroutines.channels.Channel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.anilocal.app.domain.model.DownloadQuality
+import com.anilocal.app.domain.model.SubtitleStyle
 import com.anilocal.app.domain.model.TrackLanguages
 import com.anilocal.app.domain.repo.ExtensionRepository
 import com.anilocal.app.domain.repo.MalRepository
@@ -45,11 +46,8 @@ class MoreViewModel(
     val downloadQuality: StateFlow<DownloadQuality> =
         settings.downloadQuality.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DownloadQuality.AUTO)
 
-    val subtitleScale: StateFlow<Float> =
-        settings.subtitleScale.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 1f)
-
-    val subtitleBackground: StateFlow<Boolean> =
-        settings.subtitleBackground.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+    val subtitleStyle: StateFlow<SubtitleStyle> =
+        settings.subtitleStyle.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubtitleStyle())
 
     val subtitleLanguage: StateFlow<String> =
         settings.subtitleLanguage.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TrackLanguages.AUTO)
@@ -91,8 +89,6 @@ class MoreViewModel(
     private val precacheWrites = ConflatedSetting(viewModelScope, settings::setPrecacheNextEpisode)
     private val wifiWrites = ConflatedSetting(viewModelScope, settings::setWifiOnlyDownloads)
     private val qualityWrites = ConflatedSetting(viewModelScope, settings::setDownloadQuality)
-    private val scaleWrites = ConflatedSetting(viewModelScope, settings::setSubtitleScale)
-    private val backgroundWrites = ConflatedSetting(viewModelScope, settings::setSubtitleBackground)
     private val subtitleLanguageWrites = ConflatedSetting(viewModelScope, settings::setSubtitleLanguage)
     private val audioLanguageWrites = ConflatedSetting(viewModelScope, settings::setAudioLanguage)
     private val malEnabledWrites = ConflatedSetting(viewModelScope, settings::setMalSyncEnabled)
@@ -105,8 +101,6 @@ class MoreViewModel(
     fun setPrecacheNext(enabled: Boolean) = precacheWrites.set(enabled)
     fun setWifiOnly(enabled: Boolean) = wifiWrites.set(enabled)
     fun setDownloadQuality(quality: DownloadQuality) = qualityWrites.set(quality)
-    fun setSubtitleScale(scale: Float) = scaleWrites.set(scale)
-    fun setSubtitleBackground(enabled: Boolean) = backgroundWrites.set(enabled)
     fun setSubtitleLanguage(code: String) = subtitleLanguageWrites.set(code)
     fun setAudioLanguage(code: String) = audioLanguageWrites.set(code)
     fun setSelectedSource(id: String) = sourceWrites.set(id)

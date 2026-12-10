@@ -3,6 +3,8 @@ package com.anilocal.app.data.settings
 import android.content.Context
 import com.anilocal.app.data.metadata.extension.RecommendedSources
 import com.anilocal.app.domain.model.DownloadQuality
+import com.anilocal.app.domain.model.SubtitleBackground
+import com.anilocal.app.domain.model.SubtitleStyle
 import com.anilocal.app.domain.model.TrackLanguages
 import com.anilocal.app.domain.repo.SettingsRepository
 import com.anilocal.app.domain.source.Sources
@@ -14,6 +16,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import java.io.File
 
@@ -48,7 +51,18 @@ class SettingsRepositoryImpl internal constructor(
         const val WIFI_ONLY = "wifi_only_downloads"
         const val DOWNLOAD_QUALITY = "download_quality"
         const val SUBTITLE_SCALE = "subtitle_scale"
+        /** Legacy on/off box, read only while [SUBTITLE_BG_STYLE] is unset. */
         const val SUBTITLE_BG = "subtitle_background"
+        const val SUBTITLE_BG_STYLE = "subtitle_background_style"
+        const val SUBTITLE_BG_COLOR = "subtitle_background_color"
+        const val SUBTITLE_BG_OPACITY = "subtitle_background_opacity"
+        const val SUBTITLE_FONT = "subtitle_font"
+        const val SUBTITLE_BOLD = "subtitle_bold"
+        const val SUBTITLE_TEXT_COLOR = "subtitle_text_color"
+        const val SUBTITLE_EDGE = "subtitle_edge"
+        const val SUBTITLE_EDGE_COLOR = "subtitle_edge_color"
+        const val SUBTITLE_BOTTOM_MARGIN = "subtitle_bottom_margin"
+        const val SUBTITLE_OVERLAP = "subtitle_overlap"
         const val SUBTITLE_LANGUAGE = "subtitle_language"
         const val AUDIO_LANGUAGE = "audio_language"
         const val SELECTED_SOURCE = "selected_source"
@@ -79,12 +93,45 @@ class SettingsRepositoryImpl internal constructor(
     override suspend fun setDownloadQuality(quality: DownloadQuality) =
         set(Keys.DOWNLOAD_QUALITY, JsonPrimitive(quality.name), DownloadQuality.AUTO.name)
 
-    override val subtitleScale: Flow<Float> = file.values.map { it[Keys.SUBTITLE_SCALE]?.floatOrNull ?: 1.0f }
-        .distinctUntilChanged()
-    override suspend fun setSubtitleScale(scale: Float) = set(Keys.SUBTITLE_SCALE, JsonPrimitive(scale), 1.0f)
+    // One flat key per field, so the file stays a flat object and the two keys older builds wrote
+    // (scale, and the background on/off that the background style replaces) keep their meaning.
+    override val subtitleStyle: Flow<SubtitleStyle> = file.values.map { v ->
+        val d = SubtitleStyle()
+        SubtitleStyle(
+            scale = v[Keys.SUBTITLE_SCALE]?.floatOrNull ?: d.scale,
+            font = v.enumOf(Keys.SUBTITLE_FONT, d.font),
+            bold = v[Keys.SUBTITLE_BOLD]?.booleanOrNull ?: d.bold,
+            textColor = v[Keys.SUBTITLE_TEXT_COLOR]?.intOrNull ?: d.textColor,
+            edge = v.enumOf(Keys.SUBTITLE_EDGE, d.edge),
+            edgeColor = v[Keys.SUBTITLE_EDGE_COLOR]?.intOrNull ?: d.edgeColor,
+            background = v.enumOf(Keys.SUBTITLE_BG_STYLE, v.legacyBackground()),
+            backgroundColor = v[Keys.SUBTITLE_BG_COLOR]?.intOrNull ?: d.backgroundColor,
+            backgroundOpacity = v[Keys.SUBTITLE_BG_OPACITY]?.floatOrNull ?: d.backgroundOpacity,
+            bottomMargin = v[Keys.SUBTITLE_BOTTOM_MARGIN]?.floatOrNull ?: d.bottomMargin,
+            overlap = v.enumOf(Keys.SUBTITLE_OVERLAP, d.overlap),
+        )
+    }.distinctUntilChanged()
 
-    override val subtitleBackground = bool(Keys.SUBTITLE_BG, true)
-    override suspend fun setSubtitleBackground(enabled: Boolean) = set(Keys.SUBTITLE_BG, JsonPrimitive(enabled), true)
+    override suspend fun setSubtitleStyle(style: SubtitleStyle) {
+        val d = SubtitleStyle()
+        // One edit, so a reset lands as a single write and observers see one new style.
+        file.edit { values ->
+            fun put(key: String, value: JsonPrimitive, default: JsonPrimitive) {
+                if ((values[key] ?: default) != value) values[key] = value
+            }
+            put(Keys.SUBTITLE_SCALE, JsonPrimitive(style.scale), JsonPrimitive(d.scale))
+            put(Keys.SUBTITLE_FONT, JsonPrimitive(style.font.name), JsonPrimitive(d.font.name))
+            put(Keys.SUBTITLE_BOLD, JsonPrimitive(style.bold), JsonPrimitive(d.bold))
+            put(Keys.SUBTITLE_TEXT_COLOR, JsonPrimitive(style.textColor), JsonPrimitive(d.textColor))
+            put(Keys.SUBTITLE_EDGE, JsonPrimitive(style.edge.name), JsonPrimitive(d.edge.name))
+            put(Keys.SUBTITLE_EDGE_COLOR, JsonPrimitive(style.edgeColor), JsonPrimitive(d.edgeColor))
+            put(Keys.SUBTITLE_BG_STYLE, JsonPrimitive(style.background.name), JsonPrimitive(values.legacyBackground().name))
+            put(Keys.SUBTITLE_BG_COLOR, JsonPrimitive(style.backgroundColor), JsonPrimitive(d.backgroundColor))
+            put(Keys.SUBTITLE_BG_OPACITY, JsonPrimitive(style.backgroundOpacity), JsonPrimitive(d.backgroundOpacity))
+            put(Keys.SUBTITLE_BOTTOM_MARGIN, JsonPrimitive(style.bottomMargin), JsonPrimitive(d.bottomMargin))
+            put(Keys.SUBTITLE_OVERLAP, JsonPrimitive(style.overlap.name), JsonPrimitive(d.overlap.name))
+        }
+    }
 
     override val subtitleLanguage = string(Keys.SUBTITLE_LANGUAGE, TrackLanguages.AUTO)
     override suspend fun setSubtitleLanguage(code: String) =
@@ -143,6 +190,13 @@ class SettingsRepositoryImpl internal constructor(
 
     private fun string(key: String, default: String): Flow<String> =
         file.values.map { it[key]?.stringOrNull() ?: default }.distinctUntilChanged()
+
+    /** The background older builds' on/off key meant: off → none, else the per-line box. */
+    private fun Map<String, JsonPrimitive>.legacyBackground(): SubtitleBackground =
+        if (this[Keys.SUBTITLE_BG]?.booleanOrNull == false) SubtitleBackground.NONE else SubtitleBackground.LINES
+
+    private inline fun <reified E : Enum<E>> Map<String, JsonPrimitive>.enumOf(key: String, default: E): E =
+        this[key]?.stringOrNull()?.let { name -> enumValues<E>().firstOrNull { it.name == name } } ?: default
 
     private fun pkgSet(key: String): Flow<Set<String>> = file.values.map { values ->
         values[key]?.stringOrNull()?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet() ?: emptySet()

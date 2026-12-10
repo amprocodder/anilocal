@@ -445,10 +445,21 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
   the current player's first frame (PlayerView's shutter), and on a player swap it moves the surface from
   the outgoing player to the new one (what keeps the standby promotion instant). `Captions` is a Compose
   port of the parts of Media3's SubtitlePainter the app used — text size `CAPTION_TEXT_SIZE_FRACTION`
-  (0.0533) × scale of the **video frame's** height, white text with a 2dp black outline, the optional
-  translucent box as a background span on the edge layout, cue line/position anchors, bitmap cues, embedded
-  styles ignored, and Media3's per-line bidi wrap for RTL text — drawn over the video frame, exactly as
-  SubtitleView inside PlayerView's content frame did. Settings' preview uses the same `Captions`.
+  (0.0533) × scale of the **video frame's** height, Media3's edge types and per-line background span,
+  cue line/position anchors, bitmap cues, embedded styles ignored, and Media3's per-line bidi wrap for RTL
+  text — drawn over the video frame. Its look is the domain `SubtitleStyle` (Settings → Subtitles →
+  Style & position, `SubtitleStyleScreen`: size, font, bold, colours, edge, background none/lines/box +
+  opacity, distance from the bottom, overlap mode); the defaults draw exactly what SubtitleView did.
+  **Overlapping lines never share a spot.** A cue the source *placed* (a sign, a top-aligned line) is
+  drawn where it says; ordinary **dialogue** (`isDialogue`: no line, WebVTT's auto lines — Media3 numbers
+  simultaneous ones -1, -2… only one *line* apart, so a two-line caption overlapped the next — or SSA/SRT
+  bottom alignment, a fraction line ≥ 0.8) sits `bottomMargin` up and each line holds a slot
+  (`DialogueSlots`): a line keeps its slot until it ends and a new one takes the lowest free one, so the
+  first stays at the bottom and a second goes to the **top of the frame** (`SubtitleOverlap.TOP`, default)
+  or stacks above it (`STACK`), and nothing jumps when another line ends. Exception: a line that got a
+  higher slot only because the previous line was still finishing drops into the freed slot if that
+  happens within `SETTLE_MS` (350) of its showing — sloppy few-frame overlaps aren't two speakers.
+  Duplicate simultaneous dialogue text is drawn once. Settings' previews use the same `Captions`.
   **Track languages** (Settings → Language: `subtitleLanguage`, default Auto = the device's language,
   or Off; `audioLanguage`, default Japanese, or Auto = the source's own pick). The loose matching lives
   in the domain `TrackLanguages`: sources name tracks in free text ("English [CC]", "Spanish - Latino",
@@ -594,7 +605,8 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
 - Navigation is **hand-written** (`app/.../ui/navigation/`, no navigation library):
   - `Route` (`Routes.kt`) — typed `@Serializable` destinations: the five tab roots (`TopTab` enum = bottom
     nav = Home/Explore/Library/Downloads/Settings — the Settings tab is `MoreScreen`/`MoreViewModel` in
-    code), `Detail(animeId)`, `Player(animeId, episode, startMs)`, `Extensions`, `SourcePreferences(sourceId)`.
+    code), `Detail(animeId)`, `Player(animeId, episode, startMs)`, `Extensions`, `SourcePreferences(sourceId)`,
+    `SubtitleStyle`.
     Screens and ViewModels take these arguments directly (no `SavedStateHandle` args).
   - `Navigator` — **one back stack per tab**; switching tabs keeps each tab's screens, Back pops (then from
     another tab's root returns Home, then leaves the app), re-selecting the current tab pops to its root.
@@ -647,8 +659,11 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
   `Flow`s. On the first run after the switch it migrated DataStore's `settings.preferences_pb` with a small
   hand-written protobuf reader (`LegacyDataStorePreferences`) and left that file in place. Keys include
   `autoPlayNext`, `precacheNextEpisode`, `autoSkip`, `wifiOnlyDownloads`, default download quality,
-  `subtitleLanguage`/`audioLanguage` (ISO 639-1 codes), and **subtitle scale/background** (the player applies these live to `Captions`; Settings shows a to-scale preview
-  that reproduces the caption's true on-screen px).
+  `subtitleLanguage`/`audioLanguage` (ISO 639-1 codes), and the **subtitle style** — one domain
+  `SubtitleStyle` stored as flat `subtitle_*` keys (`subtitle_scale` and the legacy on/off
+  `subtitle_background`, read while `subtitle_background_style` is unset, keep their old meaning). The
+  player applies it live to `Captions`; Settings' previews pin the caption to its true on-screen px (the
+  fullscreen frame's height: the screen's short side, or a 16:9 frame's on a squarer screen).
 - Every module keeps its Kotlin sources under `src/main/java/` (`:domain` was moved there from
   `src/main/kotlin/` to match). Put new files there, not in a `kotlin/` directory.
 - Icons are the app's own vectors in `app/.../ui/icons/AppIcons.kt` — there is **no material-icons

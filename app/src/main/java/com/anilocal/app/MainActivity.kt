@@ -46,6 +46,7 @@ import com.anilocal.app.ui.extensions.ExtensionsScreen
 import com.anilocal.app.ui.home.HomeScreen
 import com.anilocal.app.ui.library.LibraryScreen
 import com.anilocal.app.ui.more.MoreScreen
+import com.anilocal.app.ui.more.SubtitleStyleScreen
 import com.anilocal.app.ui.navigation.AppNavigation
 import com.anilocal.app.ui.navigation.NavDisplay
 import com.anilocal.app.ui.navigation.Route
@@ -211,9 +212,11 @@ private fun AppRoot() {
                             Route.Settings -> MoreScreen(
                                 onBrowseExtensions = { navigator.navigate(Route.Extensions) },
                                 onConfigureSource = { navigator.navigate(Route.SourcePreferences(it)) },
+                                onSubtitleStyle = { navigator.navigate(Route.SubtitleStyle) },
                             )
                             Route.Extensions -> ExtensionsScreen(onBack = { navigator.back() })
                             is Route.SourcePreferences -> SourcePreferencesScreen(route.sourceId, onBack = { navigator.back() })
+                            Route.SubtitleStyle -> SubtitleStyleScreen(onBack = { navigator.back() })
                             is Route.Detail -> DetailsScreen(
                                 animeId = route.animeId,
                                 onPlay = play,

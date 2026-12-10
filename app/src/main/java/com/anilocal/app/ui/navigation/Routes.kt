@@ -31,6 +31,9 @@ sealed interface Route {
 
     /** One source's own settings (`ConfigurableAnimeSource`). */
     @Serializable @SerialName("source-preferences") data class SourcePreferences(val sourceId: String) : Route
+
+    /** How captions look and where they sit (Settings → Subtitles). */
+    @Serializable @SerialName("subtitle-style") data object SubtitleStyle : Route
 }
 
 /** The bottom-bar tabs; each keeps its own back stack (see [Navigator]). */

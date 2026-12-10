@@ -1,6 +1,7 @@
 package com.anilocal.app.domain.repo
 
 import com.anilocal.app.domain.model.DownloadQuality
+import com.anilocal.app.domain.model.SubtitleStyle
 import com.anilocal.app.domain.model.TrackLanguages
 import kotlinx.coroutines.flow.Flow
 
@@ -28,13 +29,9 @@ interface SettingsRepository {
     val downloadQuality: Flow<DownloadQuality>
     suspend fun setDownloadQuality(quality: DownloadQuality)
 
-    /** Subtitle text-size multiplier (1.0 = default). */
-    val subtitleScale: Flow<Float>
-    suspend fun setSubtitleScale(scale: Float)
-
-    /** Whether subtitles render with a background box. */
-    val subtitleBackground: Flow<Boolean>
-    suspend fun setSubtitleBackground(enabled: Boolean)
+    /** How captions look and where they sit: size, font, colours, edge, background, position. */
+    val subtitleStyle: Flow<SubtitleStyle>
+    suspend fun setSubtitleStyle(style: SubtitleStyle)
 
     /**
      * Caption language an episode starts with: an ISO 639-1 code, [TrackLanguages.AUTO] (the device's
