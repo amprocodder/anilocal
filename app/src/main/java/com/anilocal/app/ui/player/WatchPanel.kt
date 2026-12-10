@@ -51,6 +51,9 @@ import androidx.compose.ui.unit.sp
 import com.anilocal.app.ui.image.RemoteImage
 import com.anilocal.app.domain.model.AnimeDetail
 import com.anilocal.app.domain.model.Episode
+import com.anilocal.app.domain.model.Season
+import com.anilocal.app.ui.common.SeasonPicker
+import com.anilocal.app.ui.common.hasSeason
 import com.anilocal.app.ui.common.SectionHeader
 import com.anilocal.app.ui.common.scoreLabel
 import com.anilocal.app.ui.details.MetaPill
@@ -63,7 +66,8 @@ import com.anilocal.app.ui.theme.AppTheme
  * What the non-fullscreen "watch page" shows beside/under the video: what's playing, the title's
  * details, an up-next card, and the season's episodes (tap one to switch in place). Renders with
  * whatever is known — the title alone while AniList is loading or offline — and fills in as [info]
- * arrives.
+ * arrives. With [seasons], a dropdown above the episodes shows another season's ([browsed]) instead;
+ * picking one of those switches playback to that season.
  */
 internal class WatchContent(
     val title: String,
@@ -71,10 +75,18 @@ internal class WatchContent(
     val episodes: List<Episode>,
     val currentEpisode: Int,
     val onPick: (Int) -> Unit,
+    val seasons: List<Season> = emptyList(),
+    val browsed: AnimeDetail? = null,
+    val onBrowseSeason: (Season) -> Unit = {},
+    val onPickBrowsed: (AnimeDetail, Int) -> Unit = { _, _ -> },
 ) {
     val current: Episode? = episodes.firstOrNull { it.number == currentEpisode }
     val next: Episode? = episodes.filter { it.number > currentEpisode }.minByOrNull { it.number }
     val art: String? = info?.let { it.bannerUrl ?: it.posterHdUrl ?: it.posterUrl }
+    /** The season the episode list shows: [browsed], or the one playing. */
+    val listed: AnimeDetail? = browsed ?: info
+    val listedEpisodes: List<Episode> = browsed?.episodes ?: episodes
+    val showSeasons: Boolean = seasons.hasSeason(info?.id) && seasons.hasSeason(listed?.id)
 }
 
 /** Phone layout: one scrolling column — header, up next, details, then episodes — under the video. */
@@ -129,9 +141,12 @@ private val READABLE_WIDTH = 760.dp
 /** Tablet layout, right pane beside the video: the episode list on its own raised panel. */
 @Composable
 internal fun WatchEpisodesPane(content: WatchContent, modifier: Modifier = Modifier) {
-    // Item 0 is the header, so index `start` opens with the previous row above the playing one.
+    // Item 0 is the header (then the season row), so index `start` opens with the previous row
+    // above the playing one.
     val start = content.episodes.indexOfFirst { it.number == content.currentEpisode }
-    val state = rememberLazyListState(initialFirstVisibleItemIndex = start.coerceAtLeast(0))
+    val state = rememberLazyListState(
+        initialFirstVisibleItemIndex = start.coerceAtLeast(0) + if (content.showSeasons) 1 else 0,
+    )
     // A floating, slightly translucent card so the ambient art glows through at the edges.
     Surface(
         color = AppTheme.colors.surfaceContainerLow.copy(alpha = 0.78f),
@@ -399,7 +414,10 @@ private fun Synopsis(text: String) {
 }
 
 private fun LazyListScope.watchEpisodes(c: WatchContent, rowColor: @Composable () -> Color) {
-    if (c.episodes.isEmpty()) return
+    val episodes = c.listedEpisodes
+    // The playing season's own list is the only one with a "now playing" row.
+    val playing = c.browsed == null
+    if (episodes.isEmpty() && !c.showSeasons) return
     item(key = "episodes-header") {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -408,7 +426,7 @@ private fun LazyListScope.watchEpisodes(c: WatchContent, rowColor: @Composable (
             SectionHeader("Episodes", Modifier.weight(1f))
             Surface(shape = RoundedCornerShape(100.dp), color = AppTheme.colors.surfaceContainerHighest) {
                 Text(
-                    "${c.episodes.size}",
+                    "${episodes.size}",
                     style = AppTheme.type.labelMedium,
                     color = AppTheme.colors.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
@@ -416,13 +434,33 @@ private fun LazyListScope.watchEpisodes(c: WatchContent, rowColor: @Composable (
             }
         }
     }
-    items(c.episodes, key = { "ep-" + it.id }, contentType = { "episode" }) { ep ->
+    val listed = c.listed
+    if (c.showSeasons && listed != null) item(key = "season-picker") {
+        SeasonPicker(c.seasons, listed.id, c.onBrowseSeason, Modifier.padding(horizontal = 16.dp))
+    }
+    if (episodes.isEmpty()) item(key = "no-episodes") {
+        Text(
+            "No episodes out yet",
+            style = AppTheme.type.bodySmall,
+            color = AppTheme.colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+    }
+    val art = listed?.let { it.bannerUrl ?: it.posterHdUrl ?: it.posterUrl } ?: c.art
+    items(episodes, key = { "ep-" + it.id }, contentType = { "episode" }) { ep ->
+        val current = playing && ep.number == c.currentEpisode
         WatchEpisodeRow(
             episode = ep,
-            fallbackArt = c.art,
-            current = ep.number == c.currentEpisode,
+            fallbackArt = art,
+            current = current,
             color = rowColor(),
-            onClick = { if (ep.number != c.currentEpisode) c.onPick(ep.number) },
+            onClick = {
+                when {
+                    current -> Unit
+                    playing -> c.onPick(ep.number)
+                    else -> c.browsed?.let { c.onPickBrowsed(it, ep.number) }
+                }
+            },
         )
     }
 }

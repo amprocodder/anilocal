@@ -230,7 +230,7 @@ private fun AppRoot() {
                                 active = entry.id == navigator.current.id,
                                 onBack = { navigator.back() },
                                 // Kept on the route so a restored stack reopens the episode that was playing.
-                                onEpisodeChanged = { navigator.update(entry.id, route.copy(episode = it, startMs = 0L)) },
+                                onEpisodeChanged = { id, ep -> navigator.update(entry.id, route.copy(animeId = id, episode = ep, startMs = 0L)) },
                                 // Swiping the watch page's video down drags it away to Home, shown beneath it.
                                 onRevealHome = navigator::revealHome,
                                 onCancelReveal = navigator::cancelReveal,

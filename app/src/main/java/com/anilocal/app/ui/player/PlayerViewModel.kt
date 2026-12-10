@@ -41,6 +41,7 @@ import com.anilocal.app.domain.model.AnimeDetail
 import com.anilocal.app.domain.model.AnimeSummary
 import com.anilocal.app.domain.model.Episode
 import com.anilocal.app.domain.model.OfflineEpisode
+import com.anilocal.app.domain.model.Season
 import com.anilocal.app.domain.model.SkipMarker
 import com.anilocal.app.domain.model.Subtitle
 import com.anilocal.app.domain.model.SubtitleStyle
@@ -83,7 +84,7 @@ data class PlayerTextTrack(val label: String, val selected: Boolean)
 @OptIn(UnstableApi::class, ExperimentalApi::class)
 class PlayerViewModel(
     private val context: Context,
-    private val animeId: String,
+    startAnimeId: String,
     startEpisode: Int,
     startMs: Long,
     private val cache: Cache,
@@ -109,6 +110,14 @@ class PlayerViewModel(
     private var episodeNumber: Int
         get() = _currentEpisode.value
         set(value) { _currentEpisode.value = value }
+
+    // The title playing. Mutable so the watch page's season picker can switch to another season's
+    // episode in place (playEpisode); the screen mirrors it onto the route, as it does the episode.
+    private val _currentAnime = MutableStateFlow(startAnimeId)
+    val currentAnime: StateFlow<String> = _currentAnime
+    private var animeId: String
+        get() = _currentAnime.value
+        set(value) { _currentAnime.value = value }
 
     // Resume point (ms) for the CURRENT episode. Seeded from the Continue-Watching arg for the first
     // episode; reset to 0 when we auto-advance so each subsequent episode starts from the beginning.
@@ -179,6 +188,15 @@ class PlayerViewModel(
     private val _info = MutableStateFlow<AnimeDetail?>(null)
     val info: StateFlow<AnimeDetail?> = _info
 
+    // The franchise's seasons for the watch page's season picker (empty: none, or not loaded yet),
+    // and the season whose episodes it's showing when that isn't the one playing (null = playing).
+    private val _seasons = MutableStateFlow<List<Season>>(emptyList())
+    val seasons: StateFlow<List<Season>> = _seasons
+    private var seasonsJob: Job? = null
+    private val _browsedSeason = MutableStateFlow<AnimeDetail?>(null)
+    val browsedSeason: StateFlow<AnimeDetail?> = _browsedSeason
+    private var browseJob: Job? = null
+
     // Current playback speed (sticky across episode switches — the player keeps its parameters).
     private val _speed = MutableStateFlow(1f)
     val speed: StateFlow<Float> = _speed
@@ -200,8 +218,8 @@ class PlayerViewModel(
     val subtitleStyle: StateFlow<SubtitleStyle> =
         settings.subtitleStyle.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubtitleStyle())
 
-    // Title metadata, memoized: animeId is fixed for the VM's whole life, so AniList detail need run
-    // at most once — auto-advance and hasEpisode() reuse it instead of re-fetching per episode.
+    // Title metadata, memoized: AniList detail runs at most once per title — auto-advance and
+    // hasEpisode() reuse it instead of re-fetching per episode. A season switch replaces it.
     private var detail: AnimeDetail? = null
     private var summary: AnimeSummary? = null
     private var idMal: Int? = null
@@ -539,6 +557,12 @@ class PlayerViewModel(
         }
         coroutineContext.ensureActive()
         if (cleared) throw CancellationException("Player closed")
+        applyTitle(d)
+        updateNavState()
+        return d
+    }
+
+    private fun applyTitle(d: AnimeDetail) {
         detail = d
         idMal = d.idMal
         d.episodes.size.takeIf { it > 0 }?.let { totalEpisodes = it }
@@ -546,8 +570,39 @@ class PlayerViewModel(
         _title.value = d.title
         _episodes.value = d.episodes
         _info.value = d
-        updateNavState()
-        return d
+        maybeLoadSeasons()
+    }
+
+    // The season list is the same for every season of a franchise, so it's loaded once — on screen
+    // only (a warm-up for the resume bar has no watch page to show it on).
+    private fun maybeLoadSeasons() {
+        val d = detail ?: return
+        if (hidden || _seasons.value.isNotEmpty() || seasonsJob?.isActive == true) return
+        seasonsJob = viewModelScope.launch {
+            optional { catalog.seasons(d.id) }?.let { _seasons.value = it }
+        }
+    }
+
+    /** Shows [season]'s episodes in the watch page's list (playback carries on until one is picked). */
+    fun browseSeason(season: Season) {
+        browseJob?.cancel()
+        if (season.anime.id == animeId) {
+            _browsedSeason.value = null
+            return
+        }
+        // The list switches once the season has loaded; offline and uncached, it stays as it is.
+        browseJob = viewModelScope.launch {
+            optional { catalog.detail(season.anime.id) }?.let { _browsedSeason.value = it }
+        }
+    }
+
+    /** Plays episode [number] of [season] — another season's, picked from the watch page — in place. */
+    fun playSeasonEpisode(season: AnimeDetail, number: Int) {
+        if (season.id == animeId) return jumpTo(number)
+        if (advancing) return
+        advancing = true
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch { try { playEpisode(number, season) } finally { advancing = false } }
     }
 
     private suspend fun playOffline(ep: OfflineEpisode, generation: Int) {
@@ -956,16 +1011,23 @@ class PlayerViewModel(
 
     // Reset per-episode state and resolve the given episode's stream into a fresh player.
     // load() itself re-picks offline vs online (and consumes/cancels any prefetch), so a downloaded
-    // next episode plays from cache. The memoized title (detail/summary) is NOT reset — same title.
-    private suspend fun playEpisode(number: Int) {
+    // next episode plays from cache. The memoized title (detail/summary) is kept unless [title]
+    // switches to another one (a season picked on the watch page).
+    private suspend fun playEpisode(number: Int, title: AnimeDetail? = null) {
         captureProgress()
         val outgoing = summary
         val outgoingEpisode = episodeNumber
         val outgoingPosition = session.positionMs
         val outgoingDuration = session.durationMs
         val saveOutgoing = episodeLoaded
+        val switching = title != null && title.id != animeId
         // A pre-cached player for exactly this episode replaces the load below; any other is released.
-        val warm = takeStandby(number)
+        // Both it and the prefetch are keyed by episode number alone: another title's are never used.
+        val warm = if (switching) { discardStandby(); null } else takeStandby(number)
+        if (switching) {
+            prefetched?.second?.cancel()
+            prefetched = null
+        }
         recovery.reset()
         markersJob?.cancel()
         currentPlayer.pause()
@@ -989,6 +1051,14 @@ class PlayerViewModel(
         offlineEpisode = null
         offlineRecoveryActive = false
         currentUri = null
+        if (switching) {
+            animeId = title.id
+            totalEpisodes = null
+            idMal = null
+            applyTitle(title)
+            browseJob?.cancel()
+            _browsedSeason.value = null
+        }
         updateNavState()
         // Keep the captured episode number even if teardown occurs while Room saves this snapshot.
         try {
@@ -1282,6 +1352,7 @@ class PlayerViewModel(
         if (startMs == 0L && session.positionMs > 0L) seekTo(0L)
         setPlaying(true)
         recovery.resumeRetries()
+        maybeLoadSeasons()
     }
 
     override fun onCleared() {

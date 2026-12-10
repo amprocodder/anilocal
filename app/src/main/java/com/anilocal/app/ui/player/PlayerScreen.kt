@@ -148,7 +148,8 @@ private class SeekFlash(val forward: Boolean)
 fun PlayerScreen(
     route: Route.Player,
     onBack: () -> Unit,
-    onEpisodeChanged: (Int) -> Unit,
+    /** The title or episode on screen changed in place (auto-advance, a pick on the watch page). */
+    onEpisodeChanged: (animeId: String, episode: Int) -> Unit,
     /** Swiping the watch page's video down: shows Home beneath the player, revealed as far as `progress` reads (0–1). */
     onRevealHome: (progress: () -> Float) -> Unit,
     /** The swipe let go without leaving: Home is covered again. */
@@ -182,7 +183,11 @@ fun PlayerScreen(
     val title by vm.title.collectAsStateWithLifecycle()
     val currentEpisode by vm.currentEpisode.collectAsStateWithLifecycle()
     // Auto-advance moves to the next episode in place; keep the route in step (for restore).
-    LaunchedEffect(currentEpisode) { if (currentEpisode != route.episode) onEpisodeChanged(currentEpisode) }
+    // A season picked on the watch page switches the title in place too.
+    val currentAnime by vm.currentAnime.collectAsStateWithLifecycle()
+    LaunchedEffect(currentAnime, currentEpisode) {
+        if (currentAnime != route.animeId || currentEpisode != route.episode) onEpisodeChanged(currentAnime, currentEpisode)
+    }
     val episodes by vm.episodes.collectAsStateWithLifecycle()
     val hasPrev by vm.hasPrev.collectAsStateWithLifecycle()
     val hasNext by vm.hasNext.collectAsStateWithLifecycle()
@@ -191,6 +196,8 @@ fun PlayerScreen(
     val subtitleStyle by vm.subtitleStyle.collectAsStateWithLifecycle()
     val speed by vm.speed.collectAsStateWithLifecycle()
     val info by vm.info.collectAsStateWithLifecycle()
+    val seasons by vm.seasons.collectAsStateWithLifecycle()
+    val browsedSeason by vm.browsedSeason.collectAsStateWithLifecycle()
 
     val view = LocalView.current
     val activity = remember(view) { view.context.findActivity() }
@@ -767,7 +774,13 @@ fun PlayerScreen(
         }
     }
     if (watchShown) {
-        val content = WatchContent(title, info, episodes, currentEpisode, vm::jumpTo)
+        val content = WatchContent(
+            title, info, episodes, currentEpisode, vm::jumpTo,
+            seasons = seasons,
+            browsed = browsedSeason,
+            onBrowseSeason = vm::browseSeason,
+            onPickBrowsed = vm::playSeasonEpisode,
+        )
         if (isTablet) {
             // Info column aligned to the video's edges (its items carry their own 16dp inset).
             WatchInfoPane(
