@@ -525,10 +525,14 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
     `load.json` page endpoint (`myanimelist.net/animelist/{username}/load.json?status=7`), by **username
     only** (entered in Settings → the settings file). Per-entry status is MAL's numeric code, mapped in
     `MalRepositoryImpl`. Sync is one-way/read-only: it pages the list (~300/page, ≤50 pages), then
-    `dao.clear()` + `upsertAll()` (full replace, not merge), throttled to once per 30 min. Requires the
-    user's MAL list privacy to be Public. It fires from `AppViewModel.onAppOpen()` (a `MainActivity`
-    `LaunchedEffect` on every app open) through the gated/throttled `syncIfDue()`; **"Sync now"** in Settings
-    calls the un-throttled `sync()`. Library's **"My List"** then merges the local library with the *entire*
+    `dao.replaceAll()` (full replace, not merge). Requires the user's MAL list privacy to be Public. It
+    fires from `AppViewModel.onAppOpen()`, run by a `MainActivity` `LifecycleStartEffect` — so **every time
+    the app comes to the foreground**, not only when the activity is created (since Android 12, Back and
+    Home leave the activity alive, so a creation-time trigger missed most opens) — through `syncIfDue()`:
+    gated on the "Active sync (on app open)" switch (**off by default**) and a username, and throttled only
+    against a quick switch away and back (1 min since the last sync, 1 min after a failure). **"Sync now"**
+    in Settings and **pulling down on My List** (`LibraryViewModel.refresh`; with no username it Toasts
+    where to add one) call the un-throttled `sync()`. Library's **"My List"** then merges the local library with the *entire*
     MAL mirror (deduped by MAL id, local wins); MAL-only rows get a synthetic `mal-<malId>` id, so opening
     one must first resolve `catalog.anilistIdForMal(malId)` before navigating — the detail route is keyed by
     **AniList id** (`DetailsScreen` does `animeId.toInt()`), and a miss shows a "not found" Toast.
@@ -658,7 +662,8 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
   title + hint, `ui/common/ScreenChrome.kt`) under the shared `ScreenHeader` (Home drops rows whose loader fails or returns empty;
   Details renders nothing but its floating back button until `detail` is non-null) — there are **no
   spinners or error dialogs** for load/error states. The one deliberate exception is the player's
-  transient center rebuffer spinner (playback stall feedback, not a load state). Match that pattern
+  transient center rebuffer spinner (playback stall feedback, not a load state); action feedback is
+  fine (My List's pull-to-refresh spinner, the Install button's). Match that pattern
   rather than adding loading/error UI that clashes with it.
 - Networking: OkHttp + kotlinx.serialization — the two libraries the extension host already ships, so the
   data layer adds no HTTP/JSON library of its own (no Retrofit, no Moshi, no kotlin-reflect). `JsonHttp`
@@ -699,11 +704,21 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
   `TextButton` / `IconButton` / `TonalIconButton`, `FilterChip` (filled when selected, **no checkmark**),
   `Switch`, `RadioButton`, `Checkbox`, `Slider` (continuous track, snaps to `steps` with a haptic tick,
   no tick marks), `TextInput` (label *above* the box), `AlertDialog`, `DropdownMenu`/`DropdownMenuItem`
-  (a `Popup` — UI dumps don't see it), `Linear`/`CircularProgressIndicator`, `TopBar`, and
+  (a `Popup` — UI dumps don't see it), `Linear`/`CircularProgressIndicator`, `PullToRefreshBox` (a
+  list's overscroll at its top, through nested scroll, or a drag on anything in the box that doesn't
+  scroll — a header, an empty state — pulls a round indicator down over the content, which doesn't
+  move), `TopBar`, and
   `NavigationBar`/`NavigationBarItem`. There are **no ripples or shadows**: `PressIndication` (the
   theme's `LocalIndication`) tints a pressed element; `PressIndication.Button`/`.Card` also dip it 3%
   (filled buttons, posters). Flat surfaces separated by hairlines (`outlineVariant`). Restyle by
   changing tokens or a kit component, not call sites; the player keeps its own button styling and layout.
+- **Settings groups that open in place scroll themselves into view.** The streaming source is a dropdown
+  (one row names the source in use, with its gear; opening it lists every choice under it, and picking
+  one closes it) and the MAL group expands. Each sits in a `Box(Modifier.revealOnOpen(open))`
+  (`ui/common/RevealOnOpen.kt`, a modifier node), which on opening scrolls the list just far enough to
+  show the whole group — what a group near the bottom of the screen otherwise opened off screen. Only an
+  opening scrolls, never composition, so a restored open group can't fight the user's own scrolling.
+  (`PickerRow`'s menus are popups and place themselves.)
 - **The logo** is a tugboat traced from the user's draft into vectors: `res/drawable/ic_launcher_foreground.xml`
   (adaptive foreground, also the themed-icon monochrome layer; 50/108 tall to stay in the safe zone) on
   `ic_launcher_background` `#000000` (pure black), `mipmap-anydpi/ic_launcher_legacy.xml` (pre-26 tile), and
