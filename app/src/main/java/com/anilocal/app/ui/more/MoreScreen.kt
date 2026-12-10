@@ -121,44 +121,64 @@ fun MoreScreen(
                 sources.any { it.id == selectedSourceId } -> selectedSourceId
                 else -> sources.firstOrNull()?.id
             }
-            SettingsGroup(
-                "Streaming source",
-                "Where video is resolved from. Browsing and metadata always come from AniList.",
-            ) {
-                var first = true
-                fun divider(): Boolean = !first.also { first = false }
-                if (sources.size > 1 || selectedSourceId == Sources.AUTO) {
-                    SourceRow(
-                        name = "Auto (best source)",
-                        detail = if (lastAutoWinner.isBlank()) "Races your installed sources and reuses the fastest"
-                        else "Races your installed sources · last: $lastAutoWinner",
-                        selected = effectiveId == Sources.AUTO,
-                        divider = divider(),
-                        onSelect = { vm.setSelectedSource(Sources.AUTO) },
-                    )
-                }
-                if (sources.isEmpty()) {
-                    // The app ships with no sources on purpose; say so plainly instead of leaving
-                    // an empty list the user has to interpret.
-                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(AppIcons.Outlined.Info, null, tint = AppTheme.colors.tertiary, modifier = Modifier.size(20.dp))
-                        Text(
-                            "No sources installed yet. Add a repo in Browse extensions, or " +
-                                "install the recommended sources.",
-                            style = AppTheme.type.bodyMedium,
-                            modifier = Modifier.padding(start = 12.dp),
+            // A dropdown: closed, one row names the source in use; open, every choice is listed under it.
+            var sourcesOpen by rememberSaveable { mutableStateOf(false) }
+            Box(Modifier.revealOnOpen(sourcesOpen)) {
+                SettingsGroup(
+                    "Streaming source",
+                    "Where video is resolved from. Browsing and metadata always come from AniList.",
+                ) {
+                    if (sources.isEmpty()) {
+                        // The app ships with no sources on purpose; say so plainly instead of leaving
+                        // an empty list the user has to interpret.
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(AppIcons.Outlined.Info, null, tint = AppTheme.colors.tertiary, modifier = Modifier.size(20.dp))
+                            Text(
+                                "No sources installed yet. Add a repo in Browse extensions, or " +
+                                    "install the recommended sources.",
+                                style = AppTheme.type.bodyMedium,
+                                modifier = Modifier.padding(start = 12.dp),
+                            )
+                        }
+                    } else {
+                        val autoDetail = if (lastAutoWinner.isBlank()) "Races your installed sources and reuses the fastest"
+                        else "Races your installed sources · last: $lastAutoWinner"
+                        val details = sources.associate { it.id to if (it.isExternal) "Extension · ${it.lang}" else "Built-in" }
+                        val current = sources.firstOrNull { it.id == effectiveId }   // null: Auto
+                        SourcePickerRow(
+                            name = current?.name ?: AUTO_SOURCE_NAME,
+                            detail = current?.let { details.getValue(it.id) } ?: autoDetail,
+                            open = sourcesOpen,
+                            onToggle = { sourcesOpen = !sourcesOpen },
+                            // Open, each choice has its own gear.
+                            onConfigure = current?.takeIf { it.configurable && !sourcesOpen }?.let { { onConfigureSource(it.id) } },
                         )
+                        if (sourcesOpen) {
+                            fun select(id: String) {
+                                vm.setSelectedSource(id)
+                                sourcesOpen = false
+                            }
+                            if (sources.size > 1 || selectedSourceId == Sources.AUTO) {
+                                SourceRow(
+                                    name = AUTO_SOURCE_NAME,
+                                    detail = autoDetail,
+                                    selected = effectiveId == Sources.AUTO,
+                                    divider = true,
+                                    onSelect = { select(Sources.AUTO) },
+                                )
+                            }
+                            sources.forEach { src ->
+                                SourceRow(
+                                    name = src.name,
+                                    detail = details.getValue(src.id),
+                                    selected = effectiveId == src.id,
+                                    divider = true,
+                                    onSelect = { select(src.id) },
+                                    onConfigure = if (src.configurable) ({ onConfigureSource(src.id) }) else null,
+                                )
+                            }
+                        }
                     }
-                }
-                sources.forEach { src ->
-                    SourceRow(
-                        name = src.name,
-                        detail = if (src.isExternal) "Extension · ${src.lang}" else "Built-in",
-                        selected = effectiveId == src.id,
-                        divider = divider(),
-                        onSelect = { vm.setSelectedSource(src.id) },
-                        onConfigure = if (src.configurable) ({ onConfigureSource(src.id) }) else null,
-                    )
                 }
             }
             Column(ContentWidth.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -473,6 +493,45 @@ private fun PickerRow(
                 )
             }
         }
+    }
+}
+
+private const val AUTO_SOURCE_NAME = "Auto (best source)"
+
+/**
+ * The streaming-source dropdown's own row: the source in use, its settings gear (when it has
+ * settings), and a chevron. Tapping it opens or closes the list of choices under it.
+ */
+@Composable
+private fun SourcePickerRow(
+    name: String,
+    detail: String,
+    open: Boolean,
+    onToggle: () -> Unit,
+    onConfigure: (() -> Unit)?,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.DropdownList, onClick = onToggle)
+            .defaultMinSize(minHeight = 56.dp)
+            .padding(start = 16.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+            Text(name, style = AppTheme.type.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Text(detail, style = AppTheme.type.bodySmall, color = AppTheme.colors.onSurfaceVariant)
+        }
+        if (onConfigure != null) {
+            IconButton(onClick = onConfigure) {
+                Icon(AppIcons.Filled.Settings, contentDescription = "Source settings", tint = AppTheme.colors.onSurfaceVariant)
+            }
+        }
+        Icon(
+            if (open) AppIcons.Filled.ExpandLess else AppIcons.Filled.ExpandMore,
+            if (open) "Close source list" else "Choose source",
+            tint = AppTheme.colors.onSurfaceVariant,
+        )
     }
 }
 
