@@ -282,8 +282,8 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
   or stale) is served instantly, a past-TTL hit also kicks a deduped background refresh, and only a
   cold cache blocks on the network. That makes Home/Explore/Details/Search, AniSkip markers, and the
   extension-repo index render offline once seen (namespaced keys: `home:*`, `browse:*`, `search:*`,
-  `popular:*`, `detail:*`, `skip:*`, `srcmatch:*`, `extrepo:*`/`extmeta:*`, `bestsrc:*`/`srcstats:*`,
-  `malmap:*` — the last is permanent, the rest sweep after 30 days untouched). `CatalogRepository`
+  `popular:*`, `detail:*`, `seasons:*`, `skip:*`, `srcmatch:*`, `extrepo:*`/`extmeta:*`,
+  `bestsrc:*`/`srcstats:*`, `malmap:*` — the last is permanent, the rest sweep after 30 days untouched). `CatalogRepository`
   binds to `CachedCatalogRepository` (decorator over `AniListCatalogRepository`); when adding a catalog
   query, add it to **both**. Stream resolution still
   needs the network — it caches only the search→detail leg (`srcmatch:<sourceId>:<anilistId>`: episode
@@ -388,6 +388,15 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
   is also released on seeking back >5 min from the end, recovery, the setting going off, an episode
   jump, and `onCleared`. The player's built-in next/prev
   buttons are disabled.
+  **Seasons switch in place.** The watch page's season dropdown (above its episode list — see
+  "Seasons" under Catalog vs. source) first only *browses*: `browseSeason` loads that season's detail
+  into `browsedSeason` and the list shows its episodes while playback carries on. Picking one of them
+  calls `playSeasonEpisode` → `playEpisode(number, title)`, which switches the view model's title
+  (`currentAnime` — `animeId` is no longer fixed for its life) in the same in-place switch as an
+  episode jump: the outgoing episode's progress is saved under the outgoing title, and the standby
+  and prefetch are discarded rather than claimed, since both are keyed by episode number alone.
+  `PlayerScreen` mirrors `currentAnime` onto the route along with the episode, so a restore and the
+  warm-player match follow the switch.
   **Warm player — resuming never reloads.** Closing the player doesn't release it: the screen calls
   `PlayerViewModel.hide()` (paused, progress saved, media session inactive, standby dropped) and
   `AppNavigation.prune` keeps that entry's `ViewModelStore` as the *warm* player instead of clearing
@@ -528,8 +537,19 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
 - **Catalog vs. source are separate concerns.** AniList (`CatalogRepository`) provides the *metadata*
   catalog with no API key; the bound `AnimeSource` provides the *playable streams*. `CatalogRepository` is
   the whole catalog surface, not just search/detail: the five Home rows (`trending`, `popularThisSeason`,
-  `topAiring`, `allTimePopular`, `upcoming`), the Explore grid `browse(genre, sort, page)`, and
-  `anilistIdForMal(malId)`. `AniListCatalogRepository` builds **raw GraphQL strings inline** (no
+  `topAiring`, `allTimePopular`, `upcoming`), the Explore grid `browse(genre, sort, page)`,
+  `anilistIdForMal(malId)`, and `seasons(animeId)`. **Seasons:** every AniList entry is one season, so
+  `seasons` walks the franchise's PREQUEL/SEQUEL edges breadth-first through every format (a movie
+  often sits between two seasons — Demon Slayer's does), two hops per batched `id_in` query (AniList
+  rate-limits per request, 30/min when degraded), and keeps the TV/TV_SHORT/ONA entries in release
+  order as Season 1..N; it gives up (empty) past 12 queries or 50 entries rather than misnumber a
+  partial walk. The cached decorator skips the walk for a title whose detail has no prequel/sequel and
+  writes one walk's list under every season's `seasons:<id>` key (24h). The dropdown
+  (`ui/common/SeasonPicker`) shows only when the list holds the title on screen — a movie on the chain
+  gets none. On Details, picking a season turns the whole page into that season's in place: each
+  season has its own `DetailsViewModel` (keyed `details:<id>`), and `DetailsScreen` switches to the
+  picked one only once its detail has loaded, so the page never blanks or loses its scroll; the shown
+  id is `rememberSaveable`, Back still leaves the page. `AniListCatalogRepository` builds **raw GraphQL strings inline** (no
   Apollo/codegen) through a shared `mediaPage()` helper and computes the current season locally — copy that
   pattern when adding a row or query. They are deliberately decoupled — a source must find its own match
   for an AniList-browsed title; resolution is **not** guaranteed (a source that returns no match throws in
@@ -611,7 +631,7 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
   - `Navigator` — **one back stack per tab**; switching tabs keeps each tab's screens, Back pops (then from
     another tab's root returns Home, then leaves the app), re-selecting the current tab pops to its root.
     `update(id, route)` changes an entry's route without rebuilding it (the player mirrors auto-advance's
-    episode into its route so a restore reopens the right episode). `revealHome`/`cancelReveal`/`goHome`
+    episode — and a season switch's title — into its route so a restore reopens the right episode). `revealHome`/`cancelReveal`/`goHome`
     back the player's swipe down to Home (see "Swipe down: out of fullscreen, then Home").
   - `NavDisplay` + `AppNavigation` (activity-scoped ViewModel) — each entry gets its own `ViewModelStore` and
     `rememberSaveable` state, disposed only once it's off every stack and off screen; the stacks survive
