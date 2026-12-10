@@ -86,7 +86,7 @@ data class RelationsDto(val edges: List<RelationEdgeDto>? = null)
 data class RelationEdgeDto(val relationType: String? = null, val node: MediaDto? = null)
 
 @Serializable
-data class FuzzyDateDto(val year: Int? = null, val month: Int? = null)
+data class FuzzyDateDto(val year: Int? = null, val month: Int? = null, val day: Int? = null)
 
 @Serializable
 data class TitleDto(val romaji: String? = null, val english: String? = null, val native: String? = null)

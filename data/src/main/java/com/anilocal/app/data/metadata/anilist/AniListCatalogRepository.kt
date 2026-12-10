@@ -6,12 +6,15 @@ import com.anilocal.app.domain.model.BrowseSort
 import com.anilocal.app.domain.model.HomeCatalog
 import com.anilocal.app.domain.model.Episode
 import com.anilocal.app.domain.model.RelatedAnime
+import com.anilocal.app.domain.model.Season
 import com.anilocal.app.domain.repo.CatalogRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 class AniListCatalogRepository(
     private val api: AniListApi,
@@ -141,6 +144,68 @@ class AniListCatalogRepository(
         )
     ).map { (_, node, type) -> RelatedAnime(relation = type.prettyRelation(), anime = node.toSummary()) }
         .distinctBy { it.anime.id }   // a node can appear under two edges; the UI keys rows by id
+
+    /**
+     * Walks the franchise's PREQUEL/SEQUEL edges breadth-first, through every format (a movie often
+     * sits between two seasons), then keeps the TV/ONA entries in release order. Each query covers
+     * two hops — the frontier's neighbours come back in full, with their own neighbours' ids — since
+     * AniList rate-limits per request (30/min when degraded) and a franchise runs to a dozen hops.
+     * Gives up (empty) on a chain too long for [SEASON_MAX_REQUESTS] queries or with more than
+     * [SEASON_MAX_ENTRIES] entries rather than number a partial walk wrongly.
+     */
+    override suspend fun seasons(animeId: String): List<Season> = withContext(Dispatchers.IO) {
+        val fields = "id idMal type format status isAdult title{romaji english native} synonyms " +
+            "coverImage{large} episodes averageScore seasonYear startDate{year month day} nextAiringEpisode{episode}"
+        val q = """
+            query(${'$'}ids:[Int]){ Page(page:1, perPage:$SEASON_MAX_ENTRIES){
+              media(id_in:${'$'}ids, type:ANIME){ $fields
+                relations { edges { relationType(version: 2) node { $fields
+                  relations { edges { relationType(version: 2) node { id type } } }
+                } } }
+              } } }
+        """.trimIndent()
+        fun MediaDto.chained() = relations?.edges.orEmpty().mapNotNull { edge ->
+            edge.node?.takeIf { edge.relationType in CHAIN_RELATIONS && it.type == "ANIME" }
+        }
+        val found = HashMap<Int, MediaDto>()
+        val seen = hashSetOf(animeId.toInt())
+        var frontier = seen.toList()
+        var requests = 0
+        while (frontier.isNotEmpty()) {
+            if (++requests > SEASON_MAX_REQUESTS || seen.size > SEASON_MAX_ENTRIES) return@withContext emptyList()
+            val media = api.query(q, buildJsonObject { putJsonArray("ids") { frontier.forEach { add(it) } } })
+                .requireData().page?.media.orEmpty()
+            val next = ArrayList<Int>()
+            for (m in media) {
+                found[m.id] = m
+                for (neighbour in m.chained()) {
+                    seen += neighbour.id
+                    found[neighbour.id] = neighbour
+                    for (far in neighbour.chained()) if (seen.add(far.id)) next += far.id
+                }
+            }
+            frontier = next
+        }
+        val seasons = found.values
+            .filter { it.format in SEASON_FORMATS && it.isAdult != true }
+            .sortedWith(
+                compareBy(
+                    { it.startDate?.year ?: it.seasonYear ?: Int.MAX_VALUE },
+                    { it.startDate?.month ?: Int.MAX_VALUE },
+                    { it.startDate?.day ?: Int.MAX_VALUE },
+                    { it.id },
+                ),
+            )
+        if (seasons.size < 2) return@withContext emptyList()
+        seasons.mapIndexed { i, m ->
+            Season(
+                number = i + 1,
+                anime = m.toSummary(),
+                year = m.startDate?.year ?: m.seasonYear,
+                upcoming = m.status == "NOT_YET_RELEASED",
+            )
+        }
+    }
 
     override suspend fun trending(page: Int) = mediaPage("sort: TRENDING_DESC", page)
     override suspend fun allTimePopular(page: Int) = mediaPage("sort: POPULARITY_DESC", page)
@@ -314,6 +379,13 @@ class AniListCatalogRepository(
             "SUMMARY" to 6,
             "COMPILATION" to 7,
         )
+
+        /** The edges a franchise's seasons are chained by. */
+        val CHAIN_RELATIONS = setOf("PREQUEL", "SEQUEL")
+        /** Formats that count as a season (movies, OVAs and specials are walked through, not listed). */
+        val SEASON_FORMATS = setOf("TV", "TV_SHORT", "ONA")
+        const val SEASON_MAX_REQUESTS = 12
+        const val SEASON_MAX_ENTRIES = 50
     }
 }
 

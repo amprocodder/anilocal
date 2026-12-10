@@ -76,6 +76,18 @@ data class RelatedAnime(
     val anime: AnimeSummary,
 )
 
+/**
+ * One season of a franchise: a main (TV/ONA) entry on its prequel/sequel chain, numbered in release
+ * order. Every season is its own AniList title, so [anime] opens and plays like any other.
+ */
+@Serializable
+data class Season(
+    val number: Int,                       // 1-based, in release order
+    val anime: AnimeSummary,
+    val year: Int? = null,
+    val upcoming: Boolean = false,         // announced, nothing released yet
+)
+
 @Serializable
 data class Episode(
     val id: String,

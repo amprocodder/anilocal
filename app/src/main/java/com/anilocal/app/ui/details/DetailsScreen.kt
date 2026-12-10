@@ -46,10 +46,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +81,7 @@ import com.anilocal.app.domain.model.Episode
 import com.anilocal.app.domain.model.SkipMarker
 import com.anilocal.app.domain.model.TrackLanguages
 import com.anilocal.app.domain.model.pickDownloadVariant
+import com.anilocal.app.domain.model.Season
 import com.anilocal.app.domain.model.VideoStream
 import com.anilocal.app.domain.repo.CatalogRepository
 import com.anilocal.app.domain.repo.DownloadRepository
@@ -91,6 +94,8 @@ import com.anilocal.app.ui.common.CatalogFeedback
 import com.anilocal.app.ui.common.loadOrNull
 import com.anilocal.app.ui.common.PosterCard
 import com.anilocal.app.ui.common.SectionHeader
+import com.anilocal.app.ui.common.SeasonPicker
+import com.anilocal.app.ui.common.hasSeason
 import com.anilocal.app.ui.common.scoreLabel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -171,6 +176,11 @@ class DetailsViewModel(
             val d = detail.filterNotNull().first()
             if (d.episodes.any { it.number == resume.episodeNumber }) streams.prefetch(d, resume.episodeNumber)
         }
+    }
+
+    /** The franchise's seasons, for the dropdown above the episodes (empty: none, or not loaded yet). */
+    val seasons: StateFlow<List<Season>> = MutableStateFlow<List<Season>>(emptyList()).also { flow ->
+        viewModelScope.launch { loadOrNull { catalog.seasons(animeId) }?.let { flow.value = it } }
     }
 
     /** Where the user left this title (Continue Watching's entry), or null if they haven't started it. */
@@ -351,7 +361,12 @@ private const val BANNER_NATIVE_WIDTH_PX = 1900
 private val EPISODE_GAP = 12.dp
 private val ACTIONS_MAX_WIDTH = 640.dp
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * A title's page. Picking another season in the dropdown above the episodes turns the whole page
+ * into that season's — hero, actions, downloads, episodes — in place: every season is its own AniList
+ * title with its own view model, and the page switches over only once the picked one has loaded,
+ * so it never blanks out or loses its scroll position in between. Back still leaves the page.
+ */
 @Composable
 fun DetailsScreen(
     animeId: String,
@@ -359,7 +374,46 @@ fun DetailsScreen(
     onResume: (animeId: String, episodeNumber: Int, positionMs: Long) -> Unit,
     onOpenDetail: (animeId: String) -> Unit,
     onBack: () -> Unit,
-    vm: DetailsViewModel = appViewModel { DetailsViewModel(animeId, it.catalog, it.library, it.streams, it.skip, it.downloads, it.settings, it.mal, it.progress, it.appScope) },
+) {
+    var shownId by rememberSaveable { mutableStateOf(animeId) }
+    var pickedId by rememberSaveable { mutableStateOf<String?>(null) }
+    pickedId?.let { id ->
+        val picked by detailsViewModel(id).detail.collectAsStateWithLifecycle()
+        LaunchedEffect(id, picked != null) {
+            if (picked != null) { shownId = id; pickedId = null }
+        }
+    }
+    // Seasons share one list, so the outgoing season's stands in until the new one's has loaded.
+    var lastSeasons by remember { mutableStateOf(emptyList<Season>()) }
+    val vm = detailsViewModel(shownId)
+    val seasons by vm.seasons.collectAsStateWithLifecycle()
+    LaunchedEffect(seasons) { if (seasons.isNotEmpty()) lastSeasons = seasons }
+    DetailsContent(
+        vm = vm,
+        seasons = seasons.ifEmpty { lastSeasons.takeIf { it.hasSeason(shownId) }.orEmpty() },
+        onSelectSeason = { season -> pickedId = season.anime.id.takeIf { it != shownId } },
+        onPlay = onPlay,
+        onResume = onResume,
+        onOpenDetail = onOpenDetail,
+        onBack = onBack,
+    )
+}
+
+@Composable
+private fun detailsViewModel(animeId: String): DetailsViewModel = appViewModel(key = "details:$animeId") {
+    DetailsViewModel(animeId, it.catalog, it.library, it.streams, it.skip, it.downloads, it.settings, it.mal, it.progress, it.appScope)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailsContent(
+    vm: DetailsViewModel,
+    seasons: List<Season>,
+    onSelectSeason: (Season) -> Unit,
+    onPlay: (animeId: String, episodeNumber: Int) -> Unit,
+    onResume: (animeId: String, episodeNumber: Int, positionMs: Long) -> Unit,
+    onOpenDetail: (animeId: String) -> Unit,
+    onBack: () -> Unit,
 ) {
     val detail by vm.detail.collectAsStateWithLifecycle()
     val loadState by vm.loadState.collectAsStateWithLifecycle()
@@ -549,6 +603,12 @@ fun DetailsScreen(
                             style = AppTheme.type.bodySmall,
                             color = AppTheme.colors.onSurfaceVariant,
                         )
+                    }
+                }
+                // Shown even when this season has nothing out yet, so the user can get back to the others.
+                if (seasons.hasSeason(d.id)) {
+                    item(key = "season-picker") {
+                        SeasonPicker(seasons, d.id, onSelectSeason, Modifier.padding(horizontal = 16.dp))
                     }
                 }
                 if (showRanges) {

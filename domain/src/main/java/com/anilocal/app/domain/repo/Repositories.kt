@@ -5,6 +5,7 @@ import com.anilocal.app.domain.model.AnimeSummary
 import com.anilocal.app.domain.model.BrowseSort
 import com.anilocal.app.domain.model.ContinueWatching
 import com.anilocal.app.domain.model.HomeCatalog
+import com.anilocal.app.domain.model.Season
 import com.anilocal.app.domain.model.SkipMarker
 import com.anilocal.app.domain.model.VideoStream
 import kotlinx.coroutines.flow.Flow
@@ -16,6 +17,14 @@ interface CatalogRepository {
     suspend fun popular(page: Int = 1): List<AnimeSummary>
     suspend fun search(query: String): List<AnimeSummary>
     suspend fun detail(animeId: String): AnimeDetail
+
+    /**
+     * The seasons of the franchise [animeId] is part of: its main TV/ONA entries along the
+     * prequel/sequel chain (walked through any movies or OVAs between them), in release order.
+     * Empty when the franchise has fewer than two. [animeId] itself is in the list only when it is
+     * one of those seasons — a movie on the chain gets the list without itself.
+     */
+    suspend fun seasons(animeId: String): List<Season>
 
     // Home rows
     suspend fun trending(page: Int = 1): List<AnimeSummary>

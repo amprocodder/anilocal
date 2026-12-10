@@ -4,6 +4,7 @@ import com.anilocal.app.data.cache.JsonCache
 import com.anilocal.app.domain.model.AnimeDetail
 import com.anilocal.app.domain.model.AnimeSummary
 import com.anilocal.app.domain.model.HomeCatalog
+import com.anilocal.app.domain.model.Season
 import com.anilocal.app.domain.model.BrowseSort
 import com.anilocal.app.domain.repo.CatalogRepository
 import kotlinx.coroutines.CancellationException
@@ -130,6 +131,19 @@ class CachedCatalogRepository(
             upstream.detail(animeId)
         }
 
+    // Every season of a franchise has the same list, so one walk is written under each of them:
+    // the season picker on the next season's page is then instant (and works offline). A title with
+    // no prequel or sequel (the screen asking has its detail already) is no season of anything, so
+    // it costs no walk at all.
+    override suspend fun seasons(animeId: String): List<Season> =
+        cache.cached("seasons:$animeId", SEASONS, TTL_SEASONS) {
+            val chained = detail(animeId).related.any { it.relation == "Prequel" || it.relation == "Sequel" }
+            if (!chained) return@cached emptyList()
+            upstream.seasons(animeId).also { list ->
+                list.forEach { if (it.anime.id != animeId) cache.put("seasons:${it.anime.id}", SEASONS, list) }
+            }
+        }
+
     override suspend fun anilistIdForMal(malId: Int): String? {
         val key = "malmap:$malId"
         cache.getAged<String>(key, STRING)?.let { return it.value }
@@ -144,11 +158,13 @@ class CachedCatalogRepository(
         val HOME_KEYS = listOf("home:trending:1", "home:season:1", "home:airing:1", "home:alltime:1", "home:upcoming:1")
         val SUMMARIES = ListSerializer(AnimeSummary.serializer())
         val DETAIL = AnimeDetail.serializer()
+        val SEASONS = ListSerializer(Season.serializer())
         val STRING = String.serializer()
 
         const val TTL_ROWS = 45L * 60 * 1000            // Home rows
         const val TTL_BROWSE = 3L * 60 * 60 * 1000      // Explore grid / popular
         const val TTL_SEARCH = 24L * 60 * 60 * 1000     // search results
         const val TTL_DETAIL = 4L * 60 * 60 * 1000      // detail + episode list (airing count grows weekly)
+        const val TTL_SEASONS = 24L * 60 * 60 * 1000    // a franchise's seasons (a new one is announced rarely)
     }
 }
