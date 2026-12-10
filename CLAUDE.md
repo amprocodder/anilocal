@@ -479,7 +479,11 @@ are built with `appViewModel { graph -> XViewModel(graph.catalog, …) }`, which
   and **Enter** presses the Skip Intro/Outro pill while it shows (`activeSkip`, the pill's own test;
   Enter is consumed only then, so it still presses a Tab-focused button otherwise). A Compose key
   modifier would miss them whenever nothing is focused, focus routing would spend the arrows moving
-  between overlay buttons, and Space would then press the focused button (Back included). On Home,
+  between overlay buttons, and Space would then press the focused button (Back included). The player
+  also **holds focus itself** (a `focusTarget` on its root, taken back whenever focus leaves the
+  player): with nothing focused, the first navigation key after a touch (Enter, Space, an arrow) is
+  spent taking the window out of touch mode and focusing a button, and its key-down never reaches the
+  interceptor — the Skip pill needed a second Enter. On Home,
   `AppRoot` installs the same hook while the resume bar shows: **F** resumes that episode (the player
   opens fullscreen). It's Home-only because other tabs have text fields F must type into. An
   interceptor clears itself on leaving only if it's still the installed one.
